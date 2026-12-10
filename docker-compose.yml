@@ -1,7 +1,7 @@
 services:
-  backend:
+  app:
     build:
-      context: ./backend
+      context: .
       dockerfile: Dockerfile
     ports:
       - "8000:8000"
@@ -10,24 +10,10 @@ services:
     environment:
       DATABASE_URL: sqlite:///./fitcheck_dev.db
       REDIS_URL: redis://redis:6379/0
-    volumes:
-      - ./backend:/app
+      SERVE_FRONTEND: "true"
+      FRONTEND_DIST_DIR: /app/frontend/dist
     depends_on:
       - redis
-
-  frontend:
-    image: node:22-alpine
-    working_dir: /app
-    command: sh -c "npm ci && npm run dev -- --host 0.0.0.0"
-    ports:
-      - "5173:5173"
-    volumes:
-      - ./frontend:/app
-      - /app/node_modules
-    environment:
-      VITE_API_BASE_URL: http://localhost:8000
-    depends_on:
-      - backend
 
   redis:
     image: redis:7-alpine

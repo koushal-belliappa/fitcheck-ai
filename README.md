@@ -13,23 +13,17 @@ FitCheck AI recommends the best clothing size for an online-shopping item using 
 
 ## Quick Start (Local, Offline-Ready)
 
-### Backend
+### Combined Single-Port Mode (Recommended)
+
+Builds the React frontend and serves both the SPA and FastAPI API from `http://127.0.0.1:8000`:
 
 ```powershell
-cd backend
-python -m pip install -r requirements.txt
-python -m uvicorn app.main:app --reload --port 8000
+python scripts/start.py --build
 ```
 
-### Frontend
+### Split Dev Mode (Hot Reload)
 
-```powershell
-cd frontend
-npm install
-npm run dev
-```
-
-Or run both together via:
+Run Vite HMR (`http://localhost:5173`) + FastAPI (`http://127.0.0.1:8000`, proxied via `/api`) together:
 
 ```powershell
 python scripts/dev.py

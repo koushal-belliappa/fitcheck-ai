@@ -9,3 +9,7 @@
 - Mobile-first (`390 px`) Sign-in screen with React Hook Form + Zod validation, show/hide password toggle, `"Sign in"`, `"Continue as guest"`, mock auth endpoints (`/api/auth/login`, `/api/auth/guest`, `/api/me`), and app shell routing with theme switcher.
 - Lazy-loaded React Three Fiber + `@react-three/drei` 3D scene (low-poly T-shirt, chest measuring-tape ribbon, floating `"M"` badge, soft shadow, pointer/gyro parallax, `dpr <= 2`, visibility & intersection pause) plus a static 2D SVG fallback when WebGL is unavailable, device is low-power/Save-Data, or `prefers-reduced-motion` is enabled.
 - Provider interface abstractions and offline mock implementations in `backend/app/providers/`.
+
+### Combined Runtime Update
+- Configured FastAPI to serve the built React SPA (`frontend/dist`) on a single origin/port (`8000`) with strict `script-src 'self'` CSP (extracted `/theme-init.js`), `API_NOT_FOUND` JSON 404 isolation, path-traversal protection, unified multi-stage `Dockerfile`, updated `docker-compose.yml`, and `scripts/start.py` (`make start`).
+- Added `backend/tests/test_spa_serving.py` covering SPA routes, immutable asset cache headers, CSP headers, API 404 isolation, and path traversal checks.

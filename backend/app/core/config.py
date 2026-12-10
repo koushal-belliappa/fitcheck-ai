@@ -33,9 +33,16 @@ class Settings(BaseModel):
     app_env: str = "development"
     app_name: str = "FitCheck AI"
     log_level: str = "INFO"
-    cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+    cors_origins: list[str] = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:8000",
+        "http://localhost:8000",
+    ]
     session_secret: str = "dev-only-change-before-production"
     cookie_secure: bool = False
+    serve_frontend: bool = True
+    frontend_dist_dir: str = ""
     database_url: str = "sqlite:///./fitcheck_dev.db"
     job_queue_backend: str = "in_process"
     redis_url: str = "redis://localhost:6379/0"
@@ -65,6 +72,8 @@ class Settings(BaseModel):
             cors_origins=origins,
             session_secret=os.environ.get("SESSION_SECRET", "dev-only-change-before-production"),
             cookie_secure=_env_bool("COOKIE_SECURE", False),
+            serve_frontend=_env_bool("SERVE_FRONTEND", True),
+            frontend_dist_dir=os.environ.get("FRONTEND_DIST_DIR", "").strip(),
             database_url=os.environ.get("DATABASE_URL", "sqlite:///./fitcheck_dev.db"),
             job_queue_backend=os.environ.get("JOB_QUEUE_BACKEND", "in_process"),
             redis_url=os.environ.get("REDIS_URL", "redis://localhost:6379/0"),
@@ -85,3 +94,16 @@ class Settings(BaseModel):
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     return Settings.from_env()
+
+
+def resolve_frontend_dist_dir(settings: Settings) -> Path | None:
+    """Resolve the built frontend dist directory if present."""
+    if not settings.serve_frontend:
+        return None
+    if settings.frontend_dist_dir:
+        explicit = Path(settings.frontend_dist_dir).expanduser().resolve()
+        return explicit if (explicit / "index.html").is_file() else None
+    repo_dist = Path(__file__).resolve().parents[3] / "frontend" / "dist"
+    if (repo_dist / "index.html").is_file():
+        return repo_dist
+    return None

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FRONTEND_DIR = path.join(ROOT, "frontend");
 const DIST_DIR = path.join(FRONTEND_DIR, "dist");
-const PORT = 4173;
+const PORT = Number(process.env.PW_PORT || 0);
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -41,12 +41,13 @@ const server = http.createServer((req, res) => {
 server.keepAliveTimeout = 100;
 
 await new Promise((resolve) => server.listen(PORT, "127.0.0.1", resolve));
+const actualPort = server.address().port;
 
 const pwCli = path.join(FRONTEND_DIR, "node_modules", "@playwright", "test", "cli.js");
 const child = spawn(process.execPath, [pwCli, "test", ...process.argv.slice(2)], {
   cwd: FRONTEND_DIR,
   stdio: "inherit",
-  env: { ...process.env, PW_NO_SERVER: "1" },
+  env: { ...process.env, PW_NO_SERVER: "1", PW_BASE_URL: `http://127.0.0.1:${actualPort}` },
 });
 
 child.on("exit", (code) => {
