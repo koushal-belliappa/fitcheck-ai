@@ -1,0 +1,20 @@
+{
+  "ci": {
+    "collect": {
+      "startServerCommand": "node scripts/serve_dist.mjs 4173",
+      "startServerReadyPattern": "Static preview listening",
+      "numberOfRuns": 1,
+      "settings": {
+        "preset": "perf",
+        "formFactor": "mobile",
+        "onlyCategories": ["performance", "accessibility"]
+      }
+    },
+    "assert": {
+      "assertions": {
+        "categories:performance": ["error", { "minScore": 0.9 }],
+        "categories:accessibility": ["error", { "minScore": 0.95 }]
+      }
+    }
+  }
+}

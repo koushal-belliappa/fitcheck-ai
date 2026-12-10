@@ -1,0 +1,178 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Space Grotesk";
+  src: url("/fonts/space-grotesk-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Space Grotesk";
+  src: url("/fonts/space-grotesk-700.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/inter-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/inter-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/inter-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root,
+[data-theme="light"] {
+  --forest: #0f6b5c;
+  --forest-hover: #0b5549;
+  --on-forest: #ffffff;
+  --deep: #0b3d35;
+  --mist: #ddeee9;
+  --mist-surface: #ddeee9;
+  --paper: #f6f4ef;
+  --surface: #ffffff;
+  --ink: #1b1b1f;
+  --muted: #5a5a62;
+  --line: #e3ded3;
+  --field-border: #8e8878;
+  --warn-bg: #fbefd5;
+  --warn-text: #5c3d00;
+  --error-bg: #fef3f2;
+  --error-text: #912018;
+  --error-border: #f04438;
+  --focus-ring: #0f6b5c;
+  --on-deep: #ffffff;
+  --on-deep-muted: #c9e4dc;
+}
+
+[data-theme="dark"] {
+  --forest: #4fb8a3;
+  --forest-hover: #65c6b3;
+  --on-forest: #0b1f1a;
+  --deep: #0b3d35;
+  --mist: #ddeee9;
+  --mist-surface: #17332d;
+  --paper: #101412;
+  --surface: #181d1b;
+  --ink: #ecefea;
+  --muted: #a3aba7;
+  --line: #2a322f;
+  --field-border: #6c7672;
+  --warn-bg: #2e2412;
+  --warn-text: #f7d89c;
+  --error-bg: #2c1414;
+  --error-text: #fda29b;
+  --error-border: #f97066;
+  --focus-ring: #4fb8a3;
+  --on-deep: #ffffff;
+  --on-deep-muted: #c9e4dc;
+}
+
+@theme {
+  --color-forest: var(--forest);
+  --color-forest-hover: var(--forest-hover);
+  --color-on-forest: var(--on-forest);
+  --color-deep: var(--deep);
+  --color-mist: var(--mist);
+  --color-mist-surface: var(--mist-surface);
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-field-border: var(--field-border);
+  --color-warn-bg: var(--warn-bg);
+  --color-warn-text: var(--warn-text);
+
+  --font-display: "Space Grotesk", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+
+  --radius-control: 12px;
+  --radius-button: 14px;
+  --radius-card: 16px;
+  --radius-sheet: 24px;
+}
+
+@layer base {
+  html {
+    background-color: var(--paper);
+    color: var(--ink);
+    font-family:
+      "Inter",
+      system-ui,
+      -apple-system,
+      sans-serif;
+    font-size: 16px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--paper);
+    color: var(--ink);
+    overflow-x: clip;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family:
+      "Space Grotesk",
+      system-ui,
+      -apple-system,
+      sans-serif;
+    letter-spacing: -0.02em;
+  }
+
+  a,
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

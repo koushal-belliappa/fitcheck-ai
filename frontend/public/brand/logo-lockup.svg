@@ -1,0 +1,12 @@
+<svg viewBox="0 0 288 80" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="FitCheck AI">
+  <g transform="translate(12 12)">
+    <rect width="56" height="56" rx="14" fill="#0F6B5C"/>
+    <g transform="translate(7 7) scale(0.875)">
+      <path d="M14 8 L6 14 L10 22 L15 20 L15 40 L33 40 L33 20 L38 22 L42 14 L34 8 Q24 14 14 8 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="1" stroke-linejoin="round"/>
+      <path d="M15 30 H33 M18 30 V33 M21 30 V31.5 M24 30 V33 M27 30 V31.5 M30 30 V33" stroke="#0F6B5C" stroke-width="1.2" stroke-linecap="round"/>
+    </g>
+  </g>
+  <text x="82" y="50" font-family="'Space Grotesk', system-ui, sans-serif" font-size="31" letter-spacing="-0.02em">
+    <tspan font-weight="700" fill="#1B1B1F">FitCheck</tspan><tspan font-weight="500" fill="#0F6B5C"> AI</tspan>
+  </text>
+</svg>

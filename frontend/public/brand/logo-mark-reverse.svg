@@ -1,0 +1,7 @@
+<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="FitCheck AI">
+  <rect width="64" height="64" rx="16" fill="#DDEEE9"/>
+  <g transform="translate(8 8)">
+    <path d="M14 8 L6 14 L10 22 L15 20 L15 40 L33 40 L33 20 L38 22 L42 14 L34 8 Q24 14 14 8 Z" fill="#0F6B5C" stroke="#0F6B5C" stroke-width="1" stroke-linejoin="round"/>
+    <path d="M15 30 H33 M18 30 V33 M21 30 V31.5 M24 30 V33 M27 30 V31.5 M30 30 V33" stroke="#DDEEE9" stroke-width="1.2" stroke-linecap="round"/>
+  </g>
+</svg>
