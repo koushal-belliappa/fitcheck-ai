@@ -1,57 +1,108 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
-import http from "node:http";
+import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FRONTEND_DIR = path.join(ROOT, "frontend");
-const DIST_DIR = path.join(FRONTEND_DIR, "dist");
-const PORT = Number(process.env.PW_PORT || 0);
+const BACKEND_DIR = path.join(ROOT, "backend");
 
-const MIME_TYPES = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "application/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".woff2": "font/woff2",
-  ".json": "application/json; charset=utf-8",
-};
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.unref();
+    probe.on("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const addr = probe.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      probe.close((err) => (err ? reject(err) : resolve(port)));
+    });
+  });
+}
 
-const server = http.createServer((req, res) => {
-  const rawUrl = (req.url || "/").split("?")[0];
-  if (rawUrl.startsWith("/api/")) {
-    res.writeHead(503, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ code: "OFFLINE", message: "Backend not started", hint: "" }));
+async function waitForHealth(url, timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) {
+        return;
+      }
+    } catch {
+      // Server still starting.
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`Timed out waiting for combined server at ${url}`);
+}
+
+function stopProcessTree(proc) {
+  if (!proc || proc.pid == null || proc.exitCode !== null) {
     return;
   }
-
-  const safePath = path.normalize(rawUrl).replace(/^(\.\.[/\\])+/, "");
-  let filePath = path.join(DIST_DIR, safePath === "/" ? "index.html" : safePath);
-  if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-    filePath = path.join(DIST_DIR, "index.html");
+  if (process.platform === "win32") {
+    try {
+      execFileSync("taskkill", ["/F", "/T", "/PID", String(proc.pid)], { stdio: "ignore" });
+      return;
+    } catch {
+      // Fallback to proc.kill if taskkill fails.
+    }
   }
+  try {
+    proc.kill("SIGTERM");
+  } catch {
+    // Ignore already exited.
+  }
+}
 
-  const ext = path.extname(filePath);
-  res.writeHead(200, { "Content-Type": MIME_TYPES[ext] || "application/octet-stream" });
-  fs.createReadStream(filePath).pipe(res);
-});
+const port = Number(process.env.PW_PORT || (await getFreePort()));
+const tempDbPath = path.join(os.tmpdir(), `fitcheck-e2e-${process.pid}-${Date.now()}.db`);
+const dbUrl = `sqlite:///${tempDbPath.replace(/\\/g, "/")}`;
+const pythonBin = process.env.PYTHON || "python";
 
-server.keepAliveTimeout = 100;
+const backendProc = spawn(
+  pythonBin,
+  ["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", String(port)],
+  {
+    cwd: BACKEND_DIR,
+    stdio: "ignore",
+    env: {
+      ...process.env,
+      APP_ENV: "development",
+      SERVE_FRONTEND: "true",
+      DATABASE_URL: dbUrl,
+    },
+  }
+);
 
-await new Promise((resolve) => server.listen(PORT, "127.0.0.1", resolve));
-const actualPort = server.address().port;
+let exitCode = 1;
+try {
+  await waitForHealth(`http://127.0.0.1:${port}/api/health`);
 
-const pwCli = path.join(FRONTEND_DIR, "node_modules", "@playwright", "test", "cli.js");
-const child = spawn(process.execPath, [pwCli, "test", ...process.argv.slice(2)], {
-  cwd: FRONTEND_DIR,
-  stdio: "inherit",
-  env: { ...process.env, PW_NO_SERVER: "1", PW_BASE_URL: `http://127.0.0.1:${actualPort}` },
-});
+  const pwCli = path.join(FRONTEND_DIR, "node_modules", "@playwright", "test", "cli.js");
+  exitCode = await new Promise((resolve) => {
+    const child = spawn(process.execPath, [pwCli, "test", ...process.argv.slice(2)], {
+      cwd: FRONTEND_DIR,
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        PW_NO_SERVER: "1",
+        PW_BASE_URL: `http://127.0.0.1:${port}`,
+      },
+    });
+    child.on("exit", (code) => resolve(code ?? 1));
+  });
+} finally {
+  stopProcessTree(backendProc);
+  for (const suffix of ["", "-wal", "-shm"]) {
+    try {
+      fs.rmSync(`${tempDbPath}${suffix}`, { force: true });
+    } catch {
+      // Ignore cleanup errors on Windows file locks.
+    }
+  }
+}
 
-child.on("exit", (code) => {
-  server.closeAllConnections?.();
-  server.close(() => process.exit(code ?? 1));
-  setTimeout(() => process.exit(code ?? 1), 300).unref();
-});
+process.exit(exitCode);

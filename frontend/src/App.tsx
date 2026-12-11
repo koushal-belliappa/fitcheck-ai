@@ -1,6 +1,7 @@
 import { Suspense, lazy } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { ThemeProvider } from "./lib/theme";
+import FrontPage from "./pages/FrontPage";
 import SignInPage from "./pages/SignInPage";
 
 const AppRoutesWithQuery = lazy(() => import("./pages/LazyQueryRoutes"));
@@ -18,7 +19,7 @@ export function App() {
     <ThemeProvider>
       <BrowserRouter>
         <Routes>
-          <Route path="/" element={<Navigate to="/signin" replace />} />
+          <Route path="/" element={<FrontPage />} />
           <Route path="/signin" element={<SignInPage />} />
           <Route
             path="/*"

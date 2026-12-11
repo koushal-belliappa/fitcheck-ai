@@ -1,0 +1,30 @@
+{
+  "missing_chart_product": {
+    "product_id": "prod-needs-chart",
+    "title": "Sample Imported Knit Tee (Uncharted Retailer)",
+    "brand": "Sample External Store",
+    "variant": "Heather Cream",
+    "image_url": null,
+    "chart_status": "needs_chart",
+    "required_measurements": ["chest"],
+    "source_kind": "retailer_import",
+    "tryon_supported": false,
+    "is_sample": true,
+    "chart_preview": null
+  },
+  "chart_scan_draft": {
+    "product_id": "prod-needs-chart",
+    "chart_kind": "garment",
+    "unit": "cm",
+    "measurement_basis": "laid_flat",
+    "confidence": 0.78,
+    "rows": [
+      { "size_label": "S", "chest_min": 48, "chest_max": 50 },
+      { "size_label": "M", "chest_min": 51, "chest_max": 53 },
+      { "size_label": "L", "chest_min": 54, "chest_max": 56 }
+    ],
+    "warnings": [
+      "Confirm whether these numbers represent laid-flat half-chest width (48-56 cm) or full circumference, and verify body vs garment chart."
+    ]
+  }
+}

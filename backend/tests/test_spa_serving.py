@@ -10,6 +10,9 @@ def _make_dist(tmp_path: Path) -> Path:
     assets = dist / "assets"
     assets.mkdir(parents=True)
     (dist / "index.html").write_text("<!doctype html><html><body>FitCheck SPA</body></html>")
+    (dist / "landing.html").write_text(
+        "<!doctype html><html><body>Prerendered Front Page</body></html>"
+    )
     (dist / "theme-init.js").write_text("console.log('theme');")
     (assets / "app-123.js").write_text("export default 1;")
     return dist
@@ -22,7 +25,7 @@ def test_combined_server_serves_spa_assets_and_api(tmp_path: Path) -> None:
 
     root_res = client.get("/")
     assert root_res.status_code == 200
-    assert "FitCheck SPA" in root_res.text
+    assert "Prerendered Front Page" in root_res.text
     assert root_res.headers["cache-control"] == "no-cache"
     assert "script-src 'self'" in root_res.headers["content-security-policy"]
 

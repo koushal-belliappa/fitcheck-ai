@@ -15,6 +15,7 @@ const MIME_TYPES = {
   ".png": "image/png",
   ".woff2": "font/woff2",
   ".json": "application/json; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
 };
 
 const server = http.createServer((req, res) => {
@@ -26,8 +27,11 @@ const server = http.createServer((req, res) => {
   }
 
   const safePath = path.normalize(rawUrl).replace(/^(\.\.[/\\])+/, "");
-  let filePath = path.join(DIST_DIR, safePath === "/" ? "index.html" : safePath);
-  if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+  const routeFile = safePath === "/" ? "landing.html" : safePath === "/signin" ? "signin.html" : safePath;
+  let filePath = path.join(DIST_DIR, routeFile);
+  if ((safePath === "/" || safePath === "/signin") && !fs.existsSync(filePath)) {
+    filePath = path.join(DIST_DIR, "index.html");
+  } else if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
     filePath = path.join(DIST_DIR, "index.html");
   }
 

@@ -1,0 +1,172 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { ThemeProvider } from "../lib/theme";
+import { createV1Client, v1Api } from "../lib/v1Api";
+import AppHomePage from "./AppHomePage";
+import SignInPage from "./SignInPage";
+
+function bindMockApiToSingleton() {
+  const mock = createV1Client("mock");
+  Object.assign(v1Api, {
+    mode: "mock",
+    getSession: mock.getSession.bind(mock),
+    register: mock.register.bind(mock),
+    login: mock.login.bind(mock),
+    logout: mock.logout.bind(mock),
+    getSampleProducts: mock.getSampleProducts.bind(mock),
+    resolveProduct: mock.resolveProduct.bind(mock),
+    createManualProduct: mock.createManualProduct.bind(mock),
+    scanProductChart: mock.scanProductChart.bind(mock),
+    confirmProductChart: mock.confirmProductChart.bind(mock),
+    recommendSize: mock.recommendSize.bind(mock),
+    getRecommendation: mock.getRecommendation.bind(mock),
+    getTryOnCapabilities: mock.getTryOnCapabilities.bind(mock),
+    createTryOnJob: mock.createTryOnJob.bind(mock),
+    getTryOnJob: mock.getTryOnJob.bind(mock),
+    deleteTryOnJob: mock.deleteTryOnJob.bind(mock),
+    getStyleFeedback: mock.getStyleFeedback.bind(mock),
+    listProfiles: mock.listProfiles.bind(mock),
+    createProfile: mock.createProfile.bind(mock),
+    updateProfile: mock.updateProfile.bind(mock),
+    deleteProfile: mock.deleteProfile.bind(mock),
+    getHistory: mock.getHistory.bind(mock),
+    getWishlist: mock.getWishlist.bind(mock),
+    addWishlist: mock.addWishlist.bind(mock),
+    removeWishlist: mock.removeWishlist.bind(mock),
+    saveRecommendationFeedback: mock.saveRecommendationFeedback.bind(mock),
+    createShare: mock.createShare.bind(mock),
+    revokeShare: mock.revokeShare.bind(mock),
+    getPublicShare: mock.getPublicShare.bind(mock),
+    exportPrivacyData: mock.exportPrivacyData.bind(mock),
+    deleteAccount: mock.deleteAccount.bind(mock),
+  });
+}
+
+function renderWorkspace(initialEntry = "/app") {
+  window.matchMedia = vi.fn().mockImplementation(() => ({
+    matches: true,
+    media: "(prefers-reduced-motion: reduce)",
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  return render(
+    <ThemeProvider>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <Routes>
+          <Route path="/app" element={<AppHomePage />} />
+          <Route path="/signin" element={<SignInPage />} />
+        </Routes>
+      </MemoryRouter>
+    </ThemeProvider>
+  );
+}
+
+describe("AppHomePage end-to-end flows", () => {
+  beforeEach(() => {
+    window.sessionStorage.clear();
+    bindMockApiToSingleton();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("handles unit switching, evidence display, wishlist persistence gating, and login return", async () => {
+    renderWorkspace("/app?sample=sample-tee-a&chest=100");
+
+    await waitFor(() => {
+      expect(screen.getByText(/Sample Tee A — Evergreen Cotton Crew/)).toBeInTheDocument();
+    });
+
+    // Unit switch cm <-> in preserves underlying number cleanly
+    const chestInput = screen.getByLabelText(/Chest circumference/) as HTMLInputElement;
+    expect(chestInput.value).toBe("100");
+    fireEvent.click(screen.getByRole("button", { name: /^in$/ }));
+    expect(chestInput.value).toBe("39.4");
+    fireEvent.click(screen.getByRole("button", { name: /^cm$/ }));
+    expect(chestInput.value).toBe("100");
+
+    // Calculate recommendation & inspect evidence sources
+    fireEvent.click(screen.getByRole("button", { name: "Calculate my size" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("recommended-size-badge")).toHaveTextContent("M");
+    });
+    expect(screen.getByText(/Body chart \(cm, circumference\): M covers/)).toBeInTheDocument();
+
+    // Liquid capsule preference switch -> Relaxed
+    const relaxedRadio = screen.getByRole("radio", { name: /Relaxed/ });
+    fireEvent.click(relaxedRadio);
+    expect(relaxedRadio).toHaveAttribute("aria-checked", "true");
+
+    // Wishlist button DOES NOT mark Saved while guest; instead shows sign-in prompt
+    const wishBtn = screen.getByRole("button", { name: "Save item to wishlist" });
+    fireEvent.click(wishBtn);
+    await waitFor(() => {
+      expect(screen.getByRole("link", { name: "Sign in & return here" })).toBeInTheDocument();
+    });
+    expect(wishBtn).toHaveAttribute("aria-pressed", "false");
+
+    // Navigate to Sign in, register, and verify return restores workspace inputs & wishlist now persists
+    fireEvent.click(screen.getByRole("link", { name: "Sign in & return here" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Need an account?" }));
+    fireEvent.input(screen.getByLabelText("Email"), { target: { value: "shopper@example.com" } });
+    fireEvent.input(screen.getByLabelText("Password"), { target: { value: "password123" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create account & return" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Fitting Table Workspace" })).toBeInTheDocument();
+    });
+    expect((screen.getByLabelText(/Chest circumference/) as HTMLInputElement).value).toBe("100");
+    expect(screen.getByTestId("recommended-size-badge")).toHaveTextContent("L");
+
+    // Now signed in -> wishlist button transitions to Saved ONLY after API resolves
+    fireEvent.click(screen.getByRole("button", { name: "Save item to wishlist" }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Saved" })).toHaveAttribute("aria-pressed", "true");
+    });
+  });
+
+  it("supports missing-chart intake, try-on preview stages, keyboard Original/Preview toggle, and caption", async () => {
+    renderWorkspace("/app?sample=sample-tee-b&chest=100");
+
+    await waitFor(() => {
+      expect(screen.getByText(/Sample Tee B — Boxy Heavyweight Tee/)).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Calculate my size" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("recommended-size-badge")).toHaveTextContent("S");
+    });
+
+    // Open optional Try-On Studio and generate happy fixture preview
+    fireEvent.click(screen.getByRole("button", { name: /See it on me/ }));
+    expect(await screen.findByText("SAMPLE DEMO MODE")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Run sample preview" }));
+
+    await waitFor(
+      () => {
+        expect(screen.getByText("State: ready")).toBeInTheDocument();
+      },
+      { timeout: 2500 }
+    );
+
+    expect(
+      screen.getByText("Visual preview. Your size recommendation comes from the chart.")
+    ).toBeInTheDocument();
+
+    const origBtn = screen.getByRole("button", { name: "Original" });
+    const prevBtn = screen.getByRole("button", { name: "Preview" });
+    fireEvent.click(origBtn);
+    expect(origBtn).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(prevBtn);
+    expect(prevBtn).toHaveAttribute("aria-pressed", "true");
+
+    // Request optional style notes
+    fireEvent.click(screen.getByRole("button", { name: "Get optional style notes" }));
+    await waitFor(() => {
+      expect(screen.getByText(/Style suggestions/)).toBeInTheDocument();
+    });
+  });
+});

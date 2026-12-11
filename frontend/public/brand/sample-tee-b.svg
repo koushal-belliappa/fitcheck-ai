@@ -1,0 +1,9 @@
+<svg viewBox="0 0 320 360" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Sample Tee B Boxy Heavyweight Tee illustration">
+  <rect width="320" height="360" rx="20" fill="#F5F1E8"/>
+  <ellipse cx="160" cy="306" rx="84" ry="12" fill="#18211E" opacity="0.14"/>
+  <path d="M110 72 L40 118 L70 176 L98 158 L98 286 L222 286 L222 158 L250 176 L280 118 L210 72 Q160 94 110 72 Z" fill="#2A4D43" stroke="#18211E" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M110 72 Q160 98 210 72" fill="none" stroke="#4FB8A3" stroke-width="7" stroke-linecap="round"/>
+  <path d="M98 166 H222 M122 166 V174 M142 166 V171 M160 166 V175 M178 166 V171 M198 166 V174" stroke="#EABC49" stroke-width="3" stroke-linecap="round"/>
+  <rect x="20" y="18" width="74" height="26" rx="8" fill="#18211E"/>
+  <text x="57" y="36" text-anchor="middle" font-family="'DM Sans', sans-serif" font-weight="700" font-size="12" fill="#F5F1E8">SAMPLE</text>
+</svg>

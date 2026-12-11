@@ -1,4 +1,25 @@
-export function TShirtScene2D() {
+export interface TShirtScene2DProps {
+  yawDeg?: number;
+  chestTapeProgress?: number;
+  badgeLabel?: string;
+  compact?: boolean;
+}
+
+/**
+ * Fallback 2D Tailor's Fitting Table illustration matching the 3D evergreen tee,
+ * curled marigold measuring tape, stitched hem, and hanging paper size tag.
+ * Respects reduced motion and supports the exact same yaw/reset controls cleanly.
+ */
+export function TShirtScene2D({
+  yawDeg = 0,
+  chestTapeProgress = 1,
+  badgeLabel = "M",
+  compact = false,
+}: TShirtScene2DProps) {
+  const clampedScaleX = Math.max(0.76, Math.cos((yawDeg * Math.PI) / 180));
+  const shiftX = Math.sin((yawDeg * Math.PI) / 180) * 14;
+  const tapeWidth = Math.max(0, Math.min(1, chestTapeProgress)) * 78;
+
   return (
     <div
       className="flex h-full w-full items-center justify-center select-none"
@@ -6,80 +27,156 @@ export function TShirtScene2D() {
       data-testid="tshirt-scene-2d"
     >
       <svg
-        viewBox="0 0 280 210"
-        className="h-full max-h-[210px] w-full max-w-[280px]"
+        viewBox="0 0 320 260"
+        className={
+          compact
+            ? "h-full max-h-[220px] w-full max-w-[280px]"
+            : "h-full max-h-[300px] w-full max-w-[340px]"
+        }
         xmlns="http://www.w3.org/2000/svg"
       >
         <defs>
-          <radialGradient id="fitcheck-shadow" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#041915" stopOpacity="0.6" />
-            <stop offset="100%" stopColor="#041915" stopOpacity="0" />
+          <radialGradient id="cutting-table-shadow" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#18211E" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="#18211E" stopOpacity="0" />
           </radialGradient>
         </defs>
 
-        {/* Soft contact shadow */}
-        <ellipse cx="136" cy="188" rx="74" ry="13" fill="url(#fitcheck-shadow)" />
+        {/* Cream tailor's cutting table surface & faint rule */}
+        <rect x="16" y="186" width="288" height="58" rx="12" fill="#EFE9DC" stroke="#DFD8CA" />
+        <line
+          x1="28"
+          y1="215"
+          x2="292"
+          y2="215"
+          stroke="#18211E"
+          strokeOpacity="0.12"
+          strokeWidth="1"
+        />
+        <ellipse cx="160" cy="212" rx="76" ry="11" fill="url(#cutting-table-shadow)" />
 
-        {/* Low-poly T-shirt facets */}
-        <g transform="translate(10, 4)">
-          {/* Back collar depth */}
-          <path d="M102 22 Q126 36 150 22 L144 33 Q126 42 108 33 Z" fill="#0F6B5C" />
+        {/* Wooden hanger */}
+        <path
+          d="M160 18 Q160 8 152 8 Q144 8 144 16 M160 18 L112 42 L208 42 Z"
+          fill="none"
+          stroke="#7A5D3A"
+          strokeWidth="3.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
 
-          {/* Main T-shirt body */}
+        {/* Evergreen cotton T-shirt group */}
+        <g
+          transform={`translate(${160 + shiftX}, 0) scale(${clampedScaleX}, 1) translate(-160, 0)`}
+        >
+          {/* Shirt body & sleeves */}
           <path
-            d="M102 22 L58 46 L74 86 L95 77 L95 168 L157 168 L157 77 L178 86 L194 46 L150 22 Q126 39 102 22 Z"
-            fill="#DDEEE9"
-            stroke="#B6D7CD"
-            strokeWidth="1.5"
+            d="M132 40 L78 72 L96 112 L119 102 L119 198 L201 198 L201 102 L224 112 L242 72 L188 40 Q160 56 132 40 Z"
+            fill="#123D32"
+            stroke="#0B2720"
+            strokeWidth="2"
             strokeLinejoin="round"
           />
+          {/* Subtle fabric fold shading */}
+          <path d="M160 56 L119 102 L119 197 L160 197 Z" fill="#194E40" opacity="0.55" />
+          <path d="M132 40 L78 72 L96 112 L119 102 Z" fill="#0F352B" opacity="0.6" />
 
-          {/* Subtle low-poly facet planes */}
-          <path d="M126 39 L95 77 L95 168 L126 168 Z" fill="#CDE5DD" opacity="0.55" />
-          <path d="M102 22 L58 46 L74 86 L95 77 Z" fill="#B6D7CD" opacity="0.5" />
-          <path d="M150 22 L194 46 L178 86 L157 77 Z" fill="#EDF7F4" opacity="0.7" />
-
-          {/* Measuring-tape ribbon wrapping the chest */}
+          {/* Ribbed collar & stitched hem */}
           <path
-            d="M92 92 Q126 102 160 92 L160 109 Q126 119 92 109 Z"
-            fill="#0F6B5C"
-            stroke="#4FB8A3"
+            d="M130 41 Q160 61 190 41 Q184 53 160 62 Q136 53 130 41 Z"
+            fill="#0B2720"
+            stroke="#E2ECE8"
+            strokeOpacity="0.32"
             strokeWidth="1.2"
           />
-          {/* Tape tick marks */}
-          <g stroke="#F6F4EF" strokeWidth="1.6" strokeLinecap="round">
-            <line x1="100" y1="95" x2="100" y2="102" />
-            <line x1="108" y1="97" x2="108" y2="102" />
-            <line x1="117" y1="98" x2="117" y2="106" />
-            <line x1="126" y1="99" x2="126" y2="104" />
-            <line x1="135" y1="98" x2="135" y2="106" />
-            <line x1="144" y1="97" x2="144" y2="102" />
-            <line x1="152" y1="95" x2="152" y2="102" />
-          </g>
+          <line
+            x1="121"
+            y1="191"
+            x2="199"
+            y2="191"
+            stroke="#E2ECE8"
+            strokeOpacity="0.45"
+            strokeWidth="1.4"
+            strokeDasharray="4 3"
+          />
+
+          {/* Marigold chest measuring tape + sleeve curl */}
+          <path
+            d="M214 96 C236 108 242 132 222 146 C206 156 196 144 202 128"
+            fill="none"
+            stroke="#EABC49"
+            strokeWidth="10"
+            strokeLinecap="round"
+          />
+          <rect
+            x="121"
+            y="108"
+            width={tapeWidth}
+            height="14"
+            rx="3"
+            fill="#EABC49"
+            stroke="#8A6814"
+            strokeWidth="1"
+          />
+          {tapeWidth > 20 && (
+            <g stroke="#18211E" strokeWidth="1.4" strokeLinecap="round">
+              <line x1="130" y1="109" x2="130" y2="115" />
+              <line x1="141" y1="109" x2="141" y2="118" />
+              <line x1="152" y1="109" x2="152" y2="115" />
+              <line x1="163" y1="109" x2="163" y2="119" />
+              <line x1="174" y1="109" x2="174" y2="115" />
+              <line x1="185" y1="109" x2="185" y2="118" />
+            </g>
+          )}
         </g>
 
-        {/* Floating "M" size badge */}
-        <g transform="translate(198, 34)">
+        {/* Cutting table swatches */}
+        <g transform="translate(36, 174)">
+          <rect
+            x="0"
+            y="0"
+            width="24"
+            height="18"
+            rx="3"
+            fill="#123D32"
+            stroke="#FFFFFF"
+            strokeWidth="1.5"
+          />
+          <rect
+            x="14"
+            y="6"
+            width="24"
+            height="18"
+            rx="3"
+            fill="#2B5247"
+            stroke="#FFFFFF"
+            strokeWidth="1.5"
+          />
+        </g>
+
+        {/* Paper size tag hanging on side */}
+        <g transform="translate(242, 48)">
           <rect
             x="0"
             y="0"
             width="46"
-            height="46"
-            rx="12"
-            fill="#F6F4EF"
-            stroke="#4FB8A3"
+            height="58"
+            rx="8"
+            fill="#FFFFFF"
+            stroke="#DFD8CA"
             strokeWidth="2"
           />
+          <circle cx="23" cy="10" r="3.5" fill="#EFE9DC" stroke="#878070" />
           <text
             x="23"
-            y="31"
+            y="43"
             textAnchor="middle"
-            fontFamily="'Space Grotesk', system-ui, sans-serif"
+            fontFamily="'Barlow Condensed', 'DM Sans', sans-serif"
             fontWeight="700"
-            fontSize="24"
-            fill="#0B3D35"
+            fontSize="26"
+            fill="#18211E"
           >
-            M
+            {badgeLabel}
           </text>
         </g>
       </svg>

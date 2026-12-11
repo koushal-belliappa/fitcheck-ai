@@ -1,0 +1,1343 @@
+import intakeFixture from "../../../contracts/fixtures/intake.json";
+import recsFixture from "../../../contracts/fixtures/recommendations.json";
+import samplesFixture from "../../../contracts/fixtures/samples.json";
+import tryonFixture from "../../../contracts/fixtures/tryon.json";
+import { clientEnv, type ApiMode } from "./env";
+
+export type UnitSystem = "cm" | "in";
+export type FitPreference = "snug" | "regular" | "relaxed";
+export type ChartKind = "body" | "garment";
+export type MeasurementBasis = "circumference" | "laid_flat";
+export type MeasurementDim = "chest" | "shoulder" | "length";
+export type ChartStatus = "ready" | "needs_chart" | "needs_confirmation" | "unsupported";
+export type TryOnState = "queued" | "processing" | "ready" | "failed" | "cancelled" | "expired";
+export type FeedbackOutcome = "too_small" | "just_right" | "too_large";
+export type FeedbackArea = "chest" | "shoulders" | "length";
+
+export interface UserSummary {
+  id: string;
+  email: string | null;
+  display_name: string;
+  is_guest: boolean;
+}
+
+export interface SessionResponse {
+  authenticated: boolean;
+  user: UserSummary;
+  csrf_token: string;
+}
+
+export interface ChartRowSpec {
+  size_label: string;
+  chest_min: number | null;
+  chest_max: number | null;
+  shoulder_min?: number | null;
+  shoulder_max?: number | null;
+  length_min?: number | null;
+  length_max?: number | null;
+}
+
+export interface ChartPreview {
+  chart_kind: ChartKind;
+  unit: UnitSystem;
+  measurement_basis: MeasurementBasis;
+  source: string;
+  rows: ChartRowSpec[];
+}
+
+export interface ProductSummary {
+  product_id: string;
+  title: string;
+  brand: string;
+  variant: string;
+  image_url: string | null;
+  chart_status: ChartStatus;
+  required_measurements: MeasurementDim[];
+  source_kind: "sample" | "retailer_import" | "manual" | "screenshot_ocr";
+  tryon_supported: boolean;
+  is_sample: boolean;
+  chart_preview: ChartPreview | null;
+}
+
+export interface ChartDraftResponse {
+  product_id: string;
+  chart_kind: ChartKind;
+  unit: UnitSystem;
+  measurement_basis: MeasurementBasis;
+  confidence: number;
+  rows: ChartRowSpec[];
+  warnings: string[];
+}
+
+export interface ConfirmChartRequest {
+  chart_kind: ChartKind;
+  unit: UnitSystem;
+  measurement_basis: MeasurementBasis;
+  source: "manual" | "screenshot_ocr" | "retailer_verified";
+  rows: ChartRowSpec[];
+}
+
+export interface SizeOptionDetail {
+  size_label: string;
+  chart_range_text: string;
+  reason: string;
+}
+
+export interface EvidenceItem {
+  source_type: "product_chart" | "measurement" | "review_signal" | "brand_memory";
+  summary: string;
+  count: number | null;
+  value: number | null;
+  unit: string | null;
+}
+
+export interface RecommendationResponse {
+  id: string;
+  product_id: string;
+  product_title: string;
+  brand: string;
+  is_sample: boolean;
+  status: "recommended" | "needs_input" | "outside_chart";
+  best_size: SizeOptionDetail | null;
+  alternative: SizeOptionDetail | null;
+  confidence: "high" | "medium" | "low";
+  measurements_used: Record<string, number>;
+  unit: UnitSystem;
+  preference: FitPreference;
+  chart_evidence: EvidenceItem[];
+  review_evidence: EvidenceItem[];
+  missing_fields: string[];
+  next_action: string | null;
+  tryon_eligible: boolean;
+  feedback_outcome: FeedbackOutcome | null;
+  feedback_area: string | null;
+  created_at: string;
+}
+
+export interface TryOnCapabilitiesResponse {
+  mode: "live" | "demo" | "unavailable";
+  provider_name: string;
+  consent_version: string;
+  retention_summary: string;
+  accepted_file_limits: {
+    max_bytes: number;
+    min_width: number;
+    min_height: number;
+    mime_types: string[];
+  };
+}
+
+export interface ApiErrorDetail {
+  code: string;
+  message: string;
+  field?: string | null;
+}
+
+export interface TryOnJobStatusResponse {
+  job_id: string;
+  state: TryOnState;
+  stage: string;
+  original_url: string | null;
+  result_url: string | null;
+  expires_at: string | null;
+  mode: "live" | "demo";
+  error: ApiErrorDetail | null;
+}
+
+export interface StyleFeedbackResponse {
+  color_harmony: string;
+  occasion_notes: string;
+  styling_options: string[];
+  source: string;
+}
+
+export interface BrandSizeEntry {
+  brand: string;
+  size_label: string;
+}
+
+export interface Profile {
+  id: string;
+  name: string;
+  unit: UnitSystem;
+  default_preference: FitPreference;
+  measurements: Record<string, number>;
+  brand_sizes: BrandSizeEntry[];
+  created_at: string;
+}
+
+export interface ShareSummaryResponse {
+  token: string;
+  expires_at: string;
+  brand: string;
+  product_title: string;
+  best_size: SizeOptionDetail;
+  alternative: SizeOptionDetail | null;
+  confidence: string;
+  chart_evidence: EvidenceItem[];
+}
+
+export class V1ApiError extends Error {
+  readonly code: string;
+  readonly field: string | null;
+  readonly status: number;
+
+  constructor(detail: ApiErrorDetail, status = 400) {
+    super(detail.message);
+    this.name = "V1ApiError";
+    this.code = detail.code;
+    this.field = detail.field ?? null;
+    this.status = status;
+  }
+}
+
+export interface V1ApiClient {
+  readonly mode: ApiMode;
+  getSession(): Promise<SessionResponse>;
+  register(email: string, password: string): Promise<SessionResponse>;
+  login(email: string, password: string): Promise<SessionResponse>;
+  logout(): Promise<SessionResponse>;
+  getSampleProducts(): Promise<ProductSummary[]>;
+  resolveProduct(url: string, variant?: string): Promise<ProductSummary>;
+  createManualProduct(input: {
+    title: string;
+    brand: string;
+    category?: "tshirt" | "top" | "shirt";
+    variant?: string;
+  }): Promise<ProductSummary>;
+  scanProductChart(productId: string, file: File): Promise<ChartDraftResponse>;
+  confirmProductChart(productId: string, payload: ConfirmChartRequest): Promise<ProductSummary>;
+  recommendSize(input: {
+    product_id: string;
+    measurements: Record<string, number>;
+    unit: UnitSystem;
+    preference: FitPreference;
+    profile_id?: string | null;
+  }): Promise<RecommendationResponse>;
+  getRecommendation(recId: string): Promise<RecommendationResponse>;
+  getTryOnCapabilities(): Promise<TryOnCapabilitiesResponse>;
+  createTryOnJob(input: {
+    recommendation_id: string;
+    idempotency_key: string;
+    consent_version?: string;
+    fixture_id?: "happy" | "delayed" | "expired" | "failed";
+    photo?: File | null;
+  }): Promise<{ job_id: string; state: TryOnState }>;
+  getTryOnJob(jobId: string): Promise<TryOnJobStatusResponse>;
+  deleteTryOnJob(jobId: string): Promise<{ state: string }>;
+  getStyleFeedback(input: {
+    job_id: string;
+    occasion?: string;
+    opt_in: true;
+  }): Promise<StyleFeedbackResponse>;
+  listProfiles(): Promise<Profile[]>;
+  createProfile(input: Omit<Profile, "id" | "created_at">): Promise<Profile>;
+  updateProfile(profileId: string, input: Omit<Profile, "id" | "created_at">): Promise<Profile>;
+  deleteProfile(profileId: string): Promise<{ deleted: boolean }>;
+  getHistory(): Promise<RecommendationResponse[]>;
+  getWishlist(): Promise<ProductSummary[]>;
+  addWishlist(productId: string): Promise<{ saved: boolean; product_id: string }>;
+  removeWishlist(productId: string): Promise<{ saved: boolean; product_id: string }>;
+  saveRecommendationFeedback(
+    recId: string,
+    input: { outcome: FeedbackOutcome; area?: FeedbackArea | null }
+  ): Promise<RecommendationResponse>;
+  createShare(recId: string): Promise<ShareSummaryResponse>;
+  revokeShare(token: string): Promise<{ revoked: boolean }>;
+  getPublicShare(token: string): Promise<ShareSummaryResponse>;
+  exportPrivacyData(): Promise<Record<string, unknown>>;
+  deleteAccount(): Promise<{ deleted: boolean }>;
+}
+
+const CM_PER_INCH = 2.54;
+const toCm = (val: number, unit: UnitSystem) => (unit === "in" ? val * CM_PER_INCH : val);
+const fromCm = (cm: number, unit: UnitSystem) => (unit === "in" ? cm / CM_PER_INCH : cm);
+const fmtNum = (val: number) =>
+  Math.abs(val - Math.round(val)) < 0.05 ? String(Math.round(val)) : val.toFixed(1);
+
+function computeMockRecommendation(
+  product: ProductSummary,
+  input: {
+    measurements: Record<string, number>;
+    unit: UnitSystem;
+    preference: FitPreference;
+    profile_id?: string | null;
+  },
+  knownBrandSize: string | null
+): RecommendationResponse {
+  const now = new Date().toISOString();
+  const recId = `rec-${Math.random().toString(36).slice(2, 10)}`;
+  const chart = product.chart_preview;
+  if (!chart || product.chart_status !== "ready") {
+    throw new V1ApiError(
+      {
+        code: "CHART_NOT_READY",
+        message: "Confirm or enter a size chart before computing a recommendation.",
+        field: "product_id",
+      },
+      409
+    );
+  }
+
+  const chestVal = input.measurements.chest;
+  if (typeof chestVal !== "number" || !Number.isFinite(chestVal) || chestVal <= 0) {
+    return {
+      id: recId,
+      product_id: product.product_id,
+      product_title: product.title,
+      brand: product.brand,
+      is_sample: product.is_sample,
+      status: "needs_input",
+      best_size: null,
+      alternative: null,
+      confidence: "low",
+      measurements_used: {},
+      unit: input.unit,
+      preference: input.preference,
+      chart_evidence: [],
+      review_evidence: [],
+      missing_fields: ["chest"],
+      next_action: `Enter your chest measurement to compare against the ${product.brand} chart.`,
+      tryon_eligible: false,
+      feedback_outcome: null,
+      feedback_area: null,
+      created_at: now,
+    };
+  }
+
+  const basisFactor = chart.measurement_basis === "laid_flat" ? 2 : 1;
+  const rowsInCm = chart.rows
+    .map((r) => {
+      const min = r.chest_min ?? r.chest_max ?? 0;
+      const max = r.chest_max ?? r.chest_min ?? 0;
+      return {
+        row: r,
+        low: toCm(min * basisFactor, chart.unit),
+        high: toCm(max * basisFactor, chart.unit),
+      };
+    })
+    .sort((a, b) => (a.low + a.high) / 2 - (b.low + b.high) / 2);
+
+  const easeCm =
+    chart.chart_kind === "garment"
+      ? { snug: 4, regular: 8, relaxed: 13 }[input.preference]
+      : { snug: -1.5, regular: 0, relaxed: 2.5 }[input.preference];
+  const targetCm = toCm(chestVal, input.unit) + easeCm;
+
+  const minChart = rowsInCm[0]?.low ?? 0;
+  const maxChart = rowsInCm[rowsInCm.length - 1]?.high ?? 0;
+  if (targetCm < minChart - 4 || targetCm > maxChart + 4) {
+    const out = recsFixture.outside_chart as RecommendationResponse;
+    return {
+      ...out,
+      id: recId,
+      product_id: product.product_id,
+      product_title: product.title,
+      brand: product.brand,
+      is_sample: product.is_sample,
+      measurements_used: { chest: chestVal },
+      unit: input.unit,
+      preference: input.preference,
+      next_action:
+        targetCm > maxChart + 4
+          ? `${fmtNum(chestVal)} ${input.unit} exceeds the largest listed size (${fmtNum(fromCm(maxChart, input.unit))} ${input.unit}). Verify your unit or check extended sizes.`
+          : `${fmtNum(chestVal)} ${input.unit} is below the smallest listed size (${fmtNum(fromCm(minChart, input.unit))} ${input.unit}). Verify your unit or check smaller sizes.`,
+      created_at: now,
+    };
+  }
+
+  const dist = (x: number, lo: number, hi: number) => (x < lo ? lo - x : x > hi ? x - hi : 0);
+  const ranked = [...rowsInCm].sort((a, b) => {
+    const da = dist(targetCm, a.low, a.high);
+    const db = dist(targetCm, b.low, b.high);
+    if (da !== db) return da - db;
+    const ca = Math.abs(targetCm - (a.low + a.high) / 2);
+    const cb = Math.abs(targetCm - (b.low + b.high) / 2);
+    return ca - cb;
+  });
+
+  const best = ranked[0];
+  const alt = ranked[1] ?? null;
+  const bestDist = dist(targetCm, best.low, best.high);
+  const edgeGap = Math.min(Math.abs(targetCm - best.low), Math.abs(targetCm - best.high));
+  const betweenSizes = bestDist > 0 || (alt !== null && edgeGap <= 1.0);
+  const rangeStr = (entry: { low: number; high: number }) =>
+    `${fmtNum(fromCm(entry.low, input.unit))}–${fmtNum(fromCm(entry.high, input.unit))} ${input.unit} chest`;
+
+  const prefCap = input.preference[0].toUpperCase() + input.preference.slice(1);
+  const chartEvidence: EvidenceItem[] = [
+    {
+      source_type: "product_chart",
+      summary: `${chart.chart_kind === "garment" ? "Garment" : "Body"} chart (${chart.unit}, ${chart.measurement_basis.replace("_", " ")}): ${best.row.size_label} covers ${rangeStr(best)}.`,
+      count: null,
+      value: Number(fromCm(best.low, input.unit).toFixed(1)),
+      unit: input.unit,
+    },
+    {
+      source_type: "measurement",
+      summary: `Chest entered as ${fmtNum(chestVal)} ${input.unit} (${prefCap} fit).`,
+      count: null,
+      value: Number(chestVal.toFixed(1)),
+      unit: input.unit,
+    },
+  ];
+  if (knownBrandSize) {
+    chartEvidence.push({
+      source_type: "brand_memory",
+      summary:
+        knownBrandSize.toUpperCase() === best.row.size_label.toUpperCase()
+          ? `Matches your saved size (${knownBrandSize}) in ${product.brand}.`
+          : `Your saved size in ${product.brand} is ${knownBrandSize}, while this item's chart points to ${best.row.size_label}.`,
+      count: null,
+      value: null,
+      unit: null,
+    });
+  }
+
+  const reviewEvidence: EvidenceItem[] =
+    product.product_id === "sample-tee-a"
+      ? (recsFixture.happy_path.review_evidence as EvidenceItem[])
+      : product.product_id === "sample-tee-b"
+        ? [
+            {
+              source_type: "review_signal",
+              summary: "Sample reviews: relaxed boxy cut, true to chart.",
+              count: 19,
+              value: null,
+              unit: null,
+            },
+          ]
+        : [];
+
+  let confidence: "high" | "medium" | "low" = betweenSizes ? "medium" : "high";
+  if (knownBrandSize && knownBrandSize.toUpperCase() !== best.row.size_label.toUpperCase()) {
+    confidence = "medium";
+  }
+
+  return {
+    id: recId,
+    product_id: product.product_id,
+    product_title: product.title,
+    brand: product.brand,
+    is_sample: product.is_sample,
+    status: "recommended",
+    best_size: {
+      size_label: best.row.size_label,
+      chart_range_text: rangeStr(best),
+      reason: `${fmtNum(chestVal)} ${input.unit} matches ${product.brand}'s ${best.row.size_label} (${rangeStr(best)}) for a ${prefCap} fit.`,
+    },
+    alternative: alt
+      ? {
+          size_label: alt.row.size_label,
+          chart_range_text: rangeStr(alt),
+          reason:
+            (alt.low + alt.high) / 2 > (best.low + best.high) / 2
+              ? `Size up to ${alt.row.size_label} for more chest and shoulder room.`
+              : `Size down to ${alt.row.size_label} for a closer cut.`,
+        }
+      : null,
+    confidence,
+    measurements_used: { chest: chestVal },
+    unit: input.unit,
+    preference: input.preference,
+    chart_evidence: chartEvidence,
+    review_evidence: reviewEvidence,
+    missing_fields: [],
+    next_action:
+      betweenSizes && alt
+        ? `Close to the boundary between ${best.row.size_label} and ${alt.row.size_label}; compare both.`
+        : null,
+    tryon_eligible: product.tryon_supported,
+    feedback_outcome: null,
+    feedback_area: null,
+    created_at: now,
+  };
+}
+
+class MockV1ApiClient implements V1ApiClient {
+  readonly mode: ApiMode = "mock";
+  private authenticated = false;
+  private user: UserSummary = {
+    id: "sess-mock-guest",
+    email: null,
+    display_name: "Guest",
+    is_guest: true,
+  };
+  private csrf = "mock-csrf-token";
+  private products = new Map<string, ProductSummary>(
+    (samplesFixture as ProductSummary[]).map((p) => [p.product_id, p])
+  );
+  private recs = new Map<string, RecommendationResponse>();
+  private jobs = new Map<
+    string,
+    { status: TryOnJobStatusResponse; polls: number; fixtureId: string }
+  >();
+  private idempotency = new Map<string, string>();
+  private profiles: Profile[] = [];
+  private wishlist = new Set<string>();
+  private shares = new Map<string, { summary: ShareSummaryResponse; revoked: boolean }>();
+
+  private requireSignedIn(): void {
+    if (!this.authenticated) {
+      throw new V1ApiError(
+        {
+          code: "AUTH_REQUIRED",
+          message: "Sign in to access saved profiles, history, wishlist, or account controls.",
+        },
+        401
+      );
+    }
+  }
+
+  async getSession(): Promise<SessionResponse> {
+    return { authenticated: this.authenticated, user: this.user, csrf_token: this.csrf };
+  }
+
+  async register(email: string, password: string): Promise<SessionResponse> {
+    if (!email.includes("@")) {
+      throw new V1ApiError(
+        { code: "INVALID_EMAIL", message: "Enter a valid email address.", field: "email" },
+        422
+      );
+    }
+    if (password.length < 8) {
+      throw new V1ApiError(
+        {
+          code: "VALIDATION_ERROR",
+          message: "Password must be at least 8 characters.",
+          field: "password",
+        },
+        422
+      );
+    }
+    this.authenticated = true;
+    this.user = {
+      id: "usr-mock-1",
+      email: email.trim().toLowerCase(),
+      display_name: email.split("@")[0],
+      is_guest: false,
+    };
+    return this.getSession();
+  }
+
+  async login(email: string, password: string): Promise<SessionResponse> {
+    if (!email.includes("@") || password.length < 8) {
+      throw new V1ApiError(
+        { code: "INVALID_CREDENTIALS", message: "Email or password did not match." },
+        401
+      );
+    }
+    this.authenticated = true;
+    this.user = {
+      id: "usr-mock-1",
+      email: email.trim().toLowerCase(),
+      display_name: email.split("@")[0],
+      is_guest: false,
+    };
+    return this.getSession();
+  }
+
+  async logout(): Promise<SessionResponse> {
+    this.authenticated = false;
+    this.user = { id: "sess-mock-guest", email: null, display_name: "Guest", is_guest: true };
+    return this.getSession();
+  }
+
+  async getSampleProducts(): Promise<ProductSummary[]> {
+    return [this.products.get("sample-tee-a")!, this.products.get("sample-tee-b")!];
+  }
+
+  async resolveProduct(url: string, variant?: string): Promise<ProductSummary> {
+    const trimmed = url.trim();
+    if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+      throw new V1ApiError(
+        {
+          code: "INVALID_URL",
+          message: "Product links must start with http:// or https://.",
+          field: "url",
+        },
+        422
+      );
+    }
+    if (trimmed.includes("127.0.0.1") || trimmed.includes("localhost")) {
+      throw new V1ApiError(
+        {
+          code: "UNSAFE_URL",
+          message: "Local or private network links are blocked for security.",
+          field: "url",
+        },
+        422
+      );
+    }
+    const lower = trimmed.toLowerCase();
+    if (lower.includes("sample-tee-a") || lower.includes("crewneck-cotton-tee")) {
+      return this.products.get("sample-tee-a")!;
+    }
+    if (lower.includes("sample-tee-b") || lower.includes("boxy")) {
+      return this.products.get("sample-tee-b")!;
+    }
+    let host = "Retailer";
+    let slug = "Imported Tee";
+    try {
+      const parsed = new URL(trimmed);
+      host = parsed.hostname.replace(/^www\./, "").split(".")[0] || "Retailer";
+      host = host[0].toUpperCase() + host.slice(1);
+      const part = parsed.pathname.split("/").filter(Boolean).pop() || "tee";
+      slug = part.replace(/-/g, " ").replace(/\b\w/g, (m) => m.toUpperCase());
+    } catch {
+      throw new V1ApiError(
+        { code: "INVALID_URL", message: "Enter a valid shopping product link.", field: "url" },
+        422
+      );
+    }
+    const id = `prod-${Math.random().toString(36).slice(2, 9)}`;
+    const item: ProductSummary = {
+      product_id: id,
+      title: `${host} ${slug}`,
+      brand: host,
+      variant: variant?.trim() || "Standard",
+      image_url: null,
+      chart_status: "needs_chart",
+      required_measurements: ["chest"],
+      source_kind: "retailer_import",
+      tryon_supported: false,
+      is_sample: false,
+      chart_preview: null,
+    };
+    this.products.set(id, item);
+    return item;
+  }
+
+  async createManualProduct(input: {
+    title: string;
+    brand: string;
+    category?: "tshirt" | "top" | "shirt";
+    variant?: string;
+  }): Promise<ProductSummary> {
+    if (!input.title.trim() || !input.brand.trim()) {
+      throw new V1ApiError(
+        {
+          code: "VALIDATION_ERROR",
+          message: "Enter both product title and brand.",
+          field: "title",
+        },
+        422
+      );
+    }
+    const id = `prod-${Math.random().toString(36).slice(2, 9)}`;
+    const item: ProductSummary = {
+      product_id: id,
+      title: input.title.trim(),
+      brand: input.brand.trim(),
+      variant: input.variant?.trim() || "Standard",
+      image_url: null,
+      chart_status: "needs_chart",
+      required_measurements: ["chest"],
+      source_kind: "manual",
+      tryon_supported: false,
+      is_sample: false,
+      chart_preview: null,
+    };
+    this.products.set(id, item);
+    return item;
+  }
+
+  async scanProductChart(productId: string, file: File): Promise<ChartDraftResponse> {
+    const product = this.products.get(productId);
+    if (!product) {
+      throw new V1ApiError({ code: "PRODUCT_NOT_FOUND", message: "Product not found." }, 404);
+    }
+    if (
+      !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
+      file.name.toLowerCase().includes("corrupt")
+    ) {
+      throw new V1ApiError(
+        {
+          code: "UNREADABLE_IMAGE",
+          message:
+            "Could not read this chart screenshot. Upload a PNG/JPEG screenshot or enter rows below.",
+          field: "image",
+        },
+        422
+      );
+    }
+    this.products.set(productId, { ...product, chart_status: "needs_confirmation" });
+    return {
+      ...(intakeFixture.chart_scan_draft as ChartDraftResponse),
+      product_id: productId,
+    };
+  }
+
+  async confirmProductChart(
+    productId: string,
+    payload: ConfirmChartRequest
+  ): Promise<ProductSummary> {
+    const product = this.products.get(productId);
+    if (!product) {
+      throw new V1ApiError({ code: "PRODUCT_NOT_FOUND", message: "Product not found." }, 404);
+    }
+    const updated: ProductSummary = {
+      ...product,
+      chart_status: "ready",
+      source_kind: payload.source === "screenshot_ocr" ? "screenshot_ocr" : "manual",
+      chart_preview: {
+        chart_kind: payload.chart_kind,
+        unit: payload.unit,
+        measurement_basis: payload.measurement_basis,
+        source: payload.source,
+        rows: payload.rows,
+      },
+    };
+    this.products.set(productId, updated);
+    return updated;
+  }
+
+  async recommendSize(input: {
+    product_id: string;
+    measurements: Record<string, number>;
+    unit: UnitSystem;
+    preference: FitPreference;
+    profile_id?: string | null;
+  }): Promise<RecommendationResponse> {
+    const product = this.products.get(input.product_id);
+    if (!product) {
+      throw new V1ApiError({ code: "PRODUCT_NOT_FOUND", message: "Product not found." }, 404);
+    }
+    let knownBrandSize: string | null = null;
+    if (input.profile_id) {
+      const prof = this.profiles.find((p) => p.id === input.profile_id);
+      const match = prof?.brand_sizes.find(
+        (b) => b.brand.trim().toLowerCase() === product.brand.trim().toLowerCase()
+      );
+      knownBrandSize = match?.size_label ?? null;
+    }
+    const rec = computeMockRecommendation(product, input, knownBrandSize);
+    this.recs.set(rec.id, rec);
+    return rec;
+  }
+
+  async getRecommendation(recId: string): Promise<RecommendationResponse> {
+    const found = this.recs.get(recId);
+    if (!found) {
+      throw new V1ApiError(
+        { code: "RECOMMENDATION_NOT_FOUND", message: "Recommendation not found." },
+        404
+      );
+    }
+    return found;
+  }
+
+  async getTryOnCapabilities(): Promise<TryOnCapabilitiesResponse> {
+    return tryonFixture.capabilities as TryOnCapabilitiesResponse;
+  }
+
+  async createTryOnJob(input: {
+    recommendation_id: string;
+    idempotency_key: string;
+    consent_version?: string;
+    fixture_id?: "happy" | "delayed" | "expired" | "failed";
+    photo?: File | null;
+  }): Promise<{ job_id: string; state: TryOnState }> {
+    const existing = this.idempotency.get(input.idempotency_key);
+    if (existing) {
+      const job = this.jobs.get(existing);
+      return { job_id: existing, state: job?.status.state ?? "queued" };
+    }
+    if (!this.recs.has(input.recommendation_id)) {
+      throw new V1ApiError(
+        { code: "RECOMMENDATION_NOT_FOUND", message: "Recommendation not found." },
+        404
+      );
+    }
+    const jobId = `job-mock-${Math.random().toString(36).slice(2, 9)}`;
+    const status: TryOnJobStatusResponse = {
+      job_id: jobId,
+      state: "queued",
+      stage: "Queued for garment preview",
+      original_url: "/brand/sample-before.svg",
+      result_url: null,
+      expires_at: new Date(Date.now() + 3600_000).toISOString(),
+      mode: "demo",
+      error: null,
+    };
+    this.idempotency.set(input.idempotency_key, jobId);
+    this.jobs.set(jobId, { status, polls: 0, fixtureId: input.fixture_id ?? "happy" });
+    return { job_id: jobId, state: "queued" };
+  }
+
+  async getTryOnJob(jobId: string): Promise<TryOnJobStatusResponse> {
+    const entry = this.jobs.get(jobId);
+    if (!entry) {
+      throw new V1ApiError({ code: "JOB_NOT_FOUND", message: "Try-on job not found." }, 404);
+    }
+    if (["ready", "failed", "cancelled", "expired"].includes(entry.status.state)) {
+      return entry.status;
+    }
+    entry.polls += 1;
+    if (entry.polls === 1) {
+      entry.status = {
+        ...entry.status,
+        state: "processing",
+        stage: "Aligning garment silhouette",
+      };
+      return entry.status;
+    }
+    if (entry.fixtureId === "delayed" && entry.polls === 2) {
+      entry.status = {
+        ...entry.status,
+        state: "processing",
+        stage: "Blending fabric lighting",
+      };
+      return entry.status;
+    }
+    if (entry.fixtureId === "failed") {
+      entry.status = {
+        ...(tryonFixture.job_failed as TryOnJobStatusResponse),
+        job_id: jobId,
+        mode: "demo",
+      };
+      return entry.status;
+    }
+    if (entry.fixtureId === "expired") {
+      entry.status = {
+        ...(tryonFixture.job_expired as TryOnJobStatusResponse),
+        job_id: jobId,
+      };
+      return entry.status;
+    }
+    entry.status = {
+      ...(tryonFixture.job_ready as TryOnJobStatusResponse),
+      job_id: jobId,
+      expires_at: new Date(Date.now() + 3600_000).toISOString(),
+    };
+    return entry.status;
+  }
+
+  async deleteTryOnJob(jobId: string): Promise<{ state: string }> {
+    const entry = this.jobs.get(jobId);
+    if (!entry) {
+      throw new V1ApiError({ code: "JOB_NOT_FOUND", message: "Try-on job not found." }, 404);
+    }
+    entry.status = {
+      ...entry.status,
+      state: "cancelled",
+      stage: "Deleted by user",
+      original_url: null,
+      result_url: null,
+    };
+    return { state: "cancelled" };
+  }
+
+  async getStyleFeedback(input: {
+    job_id: string;
+    occasion?: string;
+    opt_in: true;
+  }): Promise<StyleFeedbackResponse> {
+    const entry = this.jobs.get(input.job_id);
+    if (!entry || entry.status.state !== "ready") {
+      throw new V1ApiError(
+        {
+          code: "JOB_NOT_READY",
+          message: "Generate a ready preview before requesting style notes.",
+        },
+        409
+      );
+    }
+    const base = tryonFixture.style_feedback as StyleFeedbackResponse;
+    return input.occasion?.trim()
+      ? {
+          ...base,
+          occasion_notes: `Well suited for ${input.occasion.trim()} with clean ribbed crew framing.`,
+        }
+      : base;
+  }
+
+  async listProfiles(): Promise<Profile[]> {
+    this.requireSignedIn();
+    return [...this.profiles];
+  }
+
+  async createProfile(input: Omit<Profile, "id" | "created_at">): Promise<Profile> {
+    this.requireSignedIn();
+    const prof: Profile = {
+      ...input,
+      id: `prof-${Math.random().toString(36).slice(2, 9)}`,
+      created_at: new Date().toISOString(),
+    };
+    this.profiles.push(prof);
+    return prof;
+  }
+
+  async updateProfile(
+    profileId: string,
+    input: Omit<Profile, "id" | "created_at">
+  ): Promise<Profile> {
+    this.requireSignedIn();
+    const idx = this.profiles.findIndex((p) => p.id === profileId);
+    if (idx === -1)
+      throw new V1ApiError({ code: "PROFILE_NOT_FOUND", message: "Profile not found." }, 404);
+    const updated: Profile = { ...this.profiles[idx], ...input };
+    this.profiles[idx] = updated;
+    return updated;
+  }
+
+  async deleteProfile(profileId: string): Promise<{ deleted: boolean }> {
+    this.requireSignedIn();
+    this.profiles = this.profiles.filter((p) => p.id !== profileId);
+    return { deleted: true };
+  }
+
+  async getHistory(): Promise<RecommendationResponse[]> {
+    this.requireSignedIn();
+    return [...this.recs.values()].reverse();
+  }
+
+  async getWishlist(): Promise<ProductSummary[]> {
+    this.requireSignedIn();
+    return [...this.wishlist]
+      .map((id) => this.products.get(id))
+      .filter(Boolean) as ProductSummary[];
+  }
+
+  async addWishlist(productId: string): Promise<{ saved: boolean; product_id: string }> {
+    this.requireSignedIn();
+    if (!this.products.has(productId)) {
+      throw new V1ApiError({ code: "PRODUCT_NOT_FOUND", message: "Product not found." }, 404);
+    }
+    this.wishlist.add(productId);
+    return { saved: true, product_id: productId };
+  }
+
+  async removeWishlist(productId: string): Promise<{ saved: boolean; product_id: string }> {
+    this.requireSignedIn();
+    this.wishlist.delete(productId);
+    return { saved: false, product_id: productId };
+  }
+
+  async saveRecommendationFeedback(
+    recId: string,
+    input: { outcome: FeedbackOutcome; area?: FeedbackArea | null }
+  ): Promise<RecommendationResponse> {
+    this.requireSignedIn();
+    const existing = this.recs.get(recId);
+    if (!existing)
+      throw new V1ApiError(
+        { code: "RECOMMENDATION_NOT_FOUND", message: "Recommendation not found." },
+        404
+      );
+    const updated: RecommendationResponse = {
+      ...existing,
+      feedback_outcome: input.outcome,
+      feedback_area: input.area ?? null,
+    };
+    this.recs.set(recId, updated);
+    return updated;
+  }
+
+  async createShare(recId: string): Promise<ShareSummaryResponse> {
+    this.requireSignedIn();
+    const rec = this.recs.get(recId);
+    if (!rec || !rec.best_size) {
+      throw new V1ApiError(
+        {
+          code: "SHARE_UNAVAILABLE",
+          message: "Only completed size recommendations can be shared.",
+        },
+        409
+      );
+    }
+    const token = `shr-mock-${Math.random().toString(36).slice(2, 10)}`;
+    const summary: ShareSummaryResponse = {
+      token,
+      expires_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
+      brand: rec.brand,
+      product_title: rec.product_title,
+      best_size: rec.best_size,
+      alternative: rec.alternative,
+      confidence: rec.confidence,
+      chart_evidence: rec.chart_evidence.filter((e) => e.source_type === "product_chart"),
+    };
+    this.shares.set(token, { summary, revoked: false });
+    return summary;
+  }
+
+  async revokeShare(token: string): Promise<{ revoked: boolean }> {
+    this.requireSignedIn();
+    const entry = this.shares.get(token);
+    if (!entry)
+      throw new V1ApiError({ code: "SHARE_NOT_FOUND", message: "Share link not found." }, 404);
+    entry.revoked = true;
+    return { revoked: true };
+  }
+
+  async getPublicShare(token: string): Promise<ShareSummaryResponse> {
+    const entry = this.shares.get(token);
+    if (!entry || entry.revoked) {
+      throw new V1ApiError(
+        { code: "SHARE_NOT_FOUND", message: "This share link has expired or been revoked." },
+        404
+      );
+    }
+    return entry.summary;
+  }
+
+  async exportPrivacyData(): Promise<Record<string, unknown>> {
+    this.requireSignedIn();
+    return {
+      exported_at: new Date().toISOString(),
+      user: this.user,
+      profiles: this.profiles,
+      recommendations: [...this.recs.values()],
+      wishlist_product_ids: [...this.wishlist],
+      share_tokens: [...this.shares.entries()].filter(([, v]) => !v.revoked).map(([k]) => k),
+    };
+  }
+
+  async deleteAccount(): Promise<{ deleted: boolean }> {
+    this.requireSignedIn();
+    this.profiles = [];
+    this.wishlist.clear();
+    this.shares.clear();
+    await this.logout();
+    return { deleted: true };
+  }
+}
+
+class LiveV1ApiClient implements V1ApiClient {
+  readonly mode: ApiMode = "live";
+  private csrfToken: string | null = null;
+
+  private url(path: string): string {
+    return `${clientEnv.apiBaseUrl}/api/v1${path}`;
+  }
+
+  private async ensureCsrf(): Promise<string> {
+    if (this.csrfToken) return this.csrfToken;
+    const sess = await this.getSession();
+    return sess.csrf_token;
+  }
+
+  private async parseError(res: Response): Promise<V1ApiError> {
+    try {
+      const payload = (await res.json()) as {
+        error?: ApiErrorDetail;
+        detail?: string;
+        message?: string;
+      };
+      if (payload?.error?.code && payload?.error?.message) {
+        return new V1ApiError(payload.error, res.status);
+      }
+      return new V1ApiError(
+        {
+          code: "HTTP_ERROR",
+          message: payload?.message ?? payload?.detail ?? `Request failed (${res.status})`,
+        },
+        res.status
+      );
+    } catch {
+      return new V1ApiError(
+        { code: "HTTP_ERROR", message: `Server returned status ${res.status}.` },
+        res.status
+      );
+    }
+  }
+
+  private async request<T>(
+    path: string,
+    init: RequestInit & { needsCsrf?: boolean } = {}
+  ): Promise<T> {
+    const headers = new Headers(init.headers);
+    if (init.needsCsrf) {
+      const csrf = await this.ensureCsrf();
+      headers.set("X-CSRF-Token", csrf);
+    }
+    if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
+
+    let res: Response;
+    try {
+      res = await fetch(this.url(path), {
+        ...init,
+        headers,
+        credentials: "include",
+      });
+    } catch {
+      throw new V1ApiError(
+        {
+          code: "NETWORK_ERROR",
+          message:
+            "Could not reach the FitCheck server. Check that the backend is running or switch VITE_API_MODE=mock.",
+        },
+        0
+      );
+    }
+
+    if (res.status === 403 && init.needsCsrf) {
+      this.csrfToken = null;
+      const err = await this.parseError(res);
+      if (err.code === "CSRF_INVALID") {
+        const fresh = await this.getSession();
+        headers.set("X-CSRF-Token", fresh.csrf_token);
+        const retry = await fetch(this.url(path), { ...init, headers, credentials: "include" });
+        if (!retry.ok) throw await this.parseError(retry);
+        return (await retry.json()) as T;
+      }
+      throw err;
+    }
+
+    if (!res.ok) {
+      throw await this.parseError(res);
+    }
+    return (await res.json()) as T;
+  }
+
+  async getSession(): Promise<SessionResponse> {
+    const data = await this.request<SessionResponse>("/session", { method: "GET" });
+    this.csrfToken = data.csrf_token;
+    return data;
+  }
+
+  async register(email: string, password: string): Promise<SessionResponse> {
+    const data = await this.request<SessionResponse>("/auth/register", {
+      method: "POST",
+      needsCsrf: true,
+      body: JSON.stringify({ email, password }),
+    });
+    this.csrfToken = data.csrf_token;
+    return data;
+  }
+
+  async login(email: string, password: string): Promise<SessionResponse> {
+    const data = await this.request<SessionResponse>("/auth/login", {
+      method: "POST",
+      needsCsrf: true,
+      body: JSON.stringify({ email, password }),
+    });
+    this.csrfToken = data.csrf_token;
+    return data;
+  }
+
+  async logout(): Promise<SessionResponse> {
+    const data = await this.request<SessionResponse>("/auth/logout", {
+      method: "POST",
+      needsCsrf: true,
+    });
+    this.csrfToken = data.csrf_token;
+    return data;
+  }
+
+  getSampleProducts(): Promise<ProductSummary[]> {
+    return this.request<ProductSummary[]>("/products/samples");
+  }
+
+  resolveProduct(url: string, variant?: string): Promise<ProductSummary> {
+    return this.request<ProductSummary>("/products/resolve", {
+      method: "POST",
+      needsCsrf: true,
+      body: JSON.stringify({ url, variant: variant || null }),
+    });
+  }
+
+  createManualProduct(input: {
+    title: string;
+    brand: string;
+    category?: "tshirt" | "top" | "shirt";
+    variant?: string;
+  }): Promise<ProductSummary> {
+    return this.request<ProductSummary>("/products/manual", {
+      method: "POST",
+      needsCsrf: true,
+      body: JSON.stringify(input),
+    });
+  }
+
+  scanProductChart(productId: string, file: File): Promise<ChartDraftResponse> {
+    const form = new FormData();
+    form.append("image", file);
+    return this.request<ChartDraftResponse>(
+      `/products/${encodeURIComponent(productId)}/chart/scan`,
+      {
+        method: "POST",
+        needsCsrf: true,
+        body: form,
+      }
+    );
+  }
+
+  confirmProductChart(productId: string, payload: ConfirmChartRequest): Promise<ProductSummary> {
+    return this.request<ProductSummary>(`/products/${encodeURIComponent(productId)}/chart`, {
+      method: "PUT",
+      needsCsrf: true,
+      body: JSON.stringify(payload),
+    });
+  }
+
+  recommendSize(input: {
+    product_id: string;
+    measurements: Record<string, number>;
+    unit: UnitSystem;
+    preference: FitPreference;
+    profile_id?: string | null;
+  }): Promise<RecommendationResponse> {
+    return this.request<RecommendationResponse>("/recommendations", {
+      method: "POST",
+      needsCsrf: true,
+      body: JSON.stringify(input),
+    });
+  }
+
+  getRecommendation(recId: string): Promise<RecommendationResponse> {
+    return this.request<RecommendationResponse>(`/recommendations/${encodeURIComponent(recId)}`);
+  }
+
+  getTryOnCapabilities(): Promise<TryOnCapabilitiesResponse> {
+    return this.request<TryOnCapabilitiesResponse>("/tryon/capabilities");
+  }
+
+  createTryOnJob(input: {
+    recommendation_id: string;
+    idempotency_key: string;
+    consent_version?: string;
+    fixture_id?: "happy" | "delayed" | "expired" | "failed";
+    photo?: File | null;
+  }): Promise<{ job_id: string; state: TryOnState }> {
+    const form = new FormData();
+    form.append("recommendation_id", input.recommendation_id);
+    if (input.consent_version) form.append("consent_version", input.consent_version);
+    if (input.fixture_id) form.append("fixture_id", input.fixture_id);
+    if (input.photo) form.append("photo", input.photo);
+    return this.request<{ job_id: string; state: TryOnState }>("/tryon/jobs", {
+      method: "POST",
+      needsCsrf: true,
+      headers: { "Idempotency-Key": input.idempotency_key },
+      body: form,
+    });
+  }
+
+  getTryOnJob(jobId: string): Promise<TryOnJobStatusResponse> {
+    return this.request<TryOnJobStatusResponse>(`/tryon/jobs/${encodeURIComponent(jobId)}`);
+  }
+
+  deleteTryOnJob(jobId: string): Promise<{ state: string }> {
+    return this.request<{ state: string }>(`/tryon/jobs/${encodeURIComponent(jobId)}`, {
+      method: "DELETE",
+      needsCsrf: true,
+    });
+  }
+
+  getStyleFeedback(input: {
+    job_id: string;
+    occasion?: string;
+    opt_in: true;
+  }): Promise<StyleFeedbackResponse> {
+    return this.request<StyleFeedbackResponse>("/style-feedback", {
+      method: "POST",
+      needsCsrf: true,
+      body: JSON.stringify(input),
+    });
+  }
+
+  listProfiles(): Promise<Profile[]> {
+    return this.request<Profile[]>("/profiles");
+  }
+
+  createProfile(input: Omit<Profile, "id" | "created_at">): Promise<Profile> {
+    return this.request<Profile>("/profiles", {
+      method: "POST",
+      needsCsrf: true,
+      body: JSON.stringify(input),
+    });
+  }
+
+  updateProfile(profileId: string, input: Omit<Profile, "id" | "created_at">): Promise<Profile> {
+    return this.request<Profile>(`/profiles/${encodeURIComponent(profileId)}`, {
+      method: "PATCH",
+      needsCsrf: true,
+      body: JSON.stringify(input),
+    });
+  }
+
+  deleteProfile(profileId: string): Promise<{ deleted: boolean }> {
+    return this.request<{ deleted: boolean }>(`/profiles/${encodeURIComponent(profileId)}`, {
+      method: "DELETE",
+      needsCsrf: true,
+    });
+  }
+
+  getHistory(): Promise<RecommendationResponse[]> {
+    return this.request<RecommendationResponse[]>("/history");
+  }
+
+  getWishlist(): Promise<ProductSummary[]> {
+    return this.request<ProductSummary[]>("/wishlist");
+  }
+
+  addWishlist(productId: string): Promise<{ saved: boolean; product_id: string }> {
+    return this.request<{ saved: boolean; product_id: string }>(
+      `/wishlist/${encodeURIComponent(productId)}`,
+      { method: "PUT", needsCsrf: true }
+    );
+  }
+
+  removeWishlist(productId: string): Promise<{ saved: boolean; product_id: string }> {
+    return this.request<{ saved: boolean; product_id: string }>(
+      `/wishlist/${encodeURIComponent(productId)}`,
+      { method: "DELETE", needsCsrf: true }
+    );
+  }
+
+  saveRecommendationFeedback(
+    recId: string,
+    input: { outcome: FeedbackOutcome; area?: FeedbackArea | null }
+  ): Promise<RecommendationResponse> {
+    return this.request<RecommendationResponse>(
+      `/recommendations/${encodeURIComponent(recId)}/feedback`,
+      {
+        method: "PUT",
+        needsCsrf: true,
+        body: JSON.stringify(input),
+      }
+    );
+  }
+
+  createShare(recId: string): Promise<ShareSummaryResponse> {
+    return this.request<ShareSummaryResponse>(
+      `/recommendations/${encodeURIComponent(recId)}/shares`,
+      {
+        method: "POST",
+        needsCsrf: true,
+      }
+    );
+  }
+
+  revokeShare(token: string): Promise<{ revoked: boolean }> {
+    return this.request<{ revoked: boolean }>(`/shares/${encodeURIComponent(token)}`, {
+      method: "DELETE",
+      needsCsrf: true,
+    });
+  }
+
+  getPublicShare(token: string): Promise<ShareSummaryResponse> {
+    return this.request<ShareSummaryResponse>(`/public/shares/${encodeURIComponent(token)}`);
+  }
+
+  exportPrivacyData(): Promise<Record<string, unknown>> {
+    return this.request<Record<string, unknown>>("/privacy/export");
+  }
+
+  async deleteAccount(): Promise<{ deleted: boolean }> {
+    const out = await this.request<{ deleted: boolean }>("/account", {
+      method: "DELETE",
+      needsCsrf: true,
+    });
+    this.csrfToken = null;
+    return out;
+  }
+}
+
+export function createV1Client(mode: ApiMode = clientEnv.apiMode): V1ApiClient {
+  return mode === "mock" ? new MockV1ApiClient() : new LiveV1ApiClient();
+}
+
+export const v1Api: V1ApiClient = createV1Client();

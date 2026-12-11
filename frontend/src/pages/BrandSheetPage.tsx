@@ -23,8 +23,11 @@ export default function BrandSheetPage() {
         </header>
 
         <section className="grid gap-4 sm:grid-cols-2">
-          <div className="rounded-[16px] border border-[var(--line)] bg-[var(--surface)] p-6">
-            <h2 className="mb-4 text-[16px] font-bold text-[var(--ink)]">Standard (light paper)</h2>
+          <div
+            data-theme="light"
+            className="rounded-[16px] border border-[#E3DED3] bg-[#F6F4EF] p-6 text-[#1B1B1F]"
+          >
+            <h2 className="mb-4 text-[16px] font-bold text-[#1B1B1F]">Standard (light paper)</h2>
             <div className="flex flex-wrap items-center gap-4">
               <Logo variant="lockup" size={36} />
               <Logo variant="mark" size={40} />

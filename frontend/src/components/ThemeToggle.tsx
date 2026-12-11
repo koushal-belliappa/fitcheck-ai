@@ -1,8 +1,15 @@
+import { useEffect, useState } from "react";
 import { useTheme } from "../lib/theme";
 
 export function ThemeToggle({ onDarkSurface = false }: { onDarkSurface?: boolean }) {
   const { theme, toggleTheme } = useTheme();
-  const isDark = theme === "dark";
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  const isDark = mounted && theme === "dark";
 
   return (
     <button
@@ -10,15 +17,15 @@ export function ThemeToggle({ onDarkSurface = false }: { onDarkSurface?: boolean
       onClick={toggleTheme}
       aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
       aria-pressed={isDark}
-      className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-2 rounded-[12px] border px-3 text-[13px] font-semibold transition-colors ${
+      className={`inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-2 rounded-[12px] border px-3 text-[13px] font-semibold transition-colors ${
         onDarkSurface
-          ? "border-[#DDEEE9]/30 bg-[#0F6B5C]/40 text-[#FFFFFF] hover:bg-[#0F6B5C]/65"
-          : "border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--mist-surface)]"
+          ? "border-[#EABC49]/35 bg-[#123D32] text-[#FFFFFF] hover:bg-[#194E40]"
+          : "border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--mist)]"
       }`}
     >
       <svg
-        width="18"
-        height="18"
+        width="17"
+        height="17"
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"

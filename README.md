@@ -1,65 +1,113 @@
 # FitCheck AI
 
-> Find the size that actually fits.
+> Same chest. Different tag.
 
-FitCheck AI recommends the best clothing size for an online-shopping item using deterministic fit rules and structured product/size-chart evidence, with an optional virtual try-on preview.
+FitCheck AI recommends the best garment size for an online shopping link using deterministic size-chart math, review signals, and optional brand size memory — plus an optional virtual preview on a shopper's photo or sample silhouette.
 
-## Current Status
+---
 
-- **Phase 0 (Foundations and brand)** — in progress / initial scaffold:
-  - Repository layout, CI, linting/formatting, environment config, and `docker-compose.yml`
-  - Light/dark design tokens, self-hosted typography (`Space Grotesk` + `Inter`), `<Logo>` component, and `/frontend/public/brand/` SVG/PNG assets
-  - Mobile-first (`390 px`) Sign-in screen with lazy-loaded React Three Fiber 3D scene, 2D SVG fallback, `prefers-reduced-motion` support, and Phase 0 mock auth endpoints
+## Architecture & Contracts
 
-## Quick Start (Local, Offline-Ready)
+- **Shared OpenAPI contract & fixtures**: [`/contracts/openapi.yaml`](contracts/openapi.yaml) and [`/contracts/fixtures/`](contracts/fixtures/) (`samples.json`, `recommendations.json`, `tryon.json`, `intake.json`).
+- **Backend (`/backend`)**: FastAPI + Pydantic v2 + SQLAlchemy 2.0 (`SQLite` in development) serving `/api/v1/*`, deterministic pure fit engine in `backend/app/domain/fit_engine/engine.py` (zero web/DB/LLM imports), Pillow image validation + EXIF stripping, SSRF URL blocking, scrypt password hashing, HMAC-signed HTTP-only session cookies, and CSRF token checks.
+- **Frontend (`/frontend`)**: React + Vite + TypeScript + Tailwind CSS (Fitting Table tokens `#F5F1E8`, `#123D32`, `#EABC49`, `#18211E` + charcoal dark mode, self-hosted `Barlow Condensed` & `DM Sans` fonts, `<Logo>` brand marks), React Three Fiber lazy 3D scenes (`FittingTableScene3D`, `TShirtScene3D`) with 2D SVG fallbacks, and Motion for React UI transitions.
 
-### Combined Single-Port Mode (Recommended)
+---
 
-Builds the React frontend and serves both the SPA and FastAPI API from `http://127.0.0.1:8000`:
+## Dual-Mode Client (`VITE_API_MODE`)
+
+Choose how the frontend talks to `/api/v1` via `.env` (see [`.env.example`](.env.example)):
+
+| Mode | Behavior | Use Case |
+| --- | --- | --- |
+| `VITE_API_MODE=live` *(default)* | Sends requests to FastAPI `/api/v1` with session cookies & `X-CSRF-Token`. Server errors render visibly; never silently falls back to mock data. | Combined server (`python scripts/start.py`) or split dev (`python scripts/dev.py`) |
+| `VITE_API_MODE=mock` | Uses the in-memory fixture client seeded directly from `/contracts/fixtures/*.json`, supporting `Sample Tee A/B`, OCR screenshot draft flow, delayed preview stages, expiry, and failure states. | Offline frontend development & standalone preview without Python |
+
+---
+
+## Windows VS Code Setup & Commands
+
+Open `d:\SizeSage` in VS Code and use a **PowerShell** terminal:
+
+### 1. First-Time Install
+
+```powershell
+# Backend dependencies
+cd backend
+python -m pip install -e ".[dev]"
+
+# Frontend dependencies & Playwright browser
+cd ..\frontend
+npm install
+npx playwright install chromium
+```
+
+### 2. Combined Single-Port Mode (Recommended Live Stack)
+
+Builds `frontend/dist` and serves both the SPA and FastAPI `/api/v1` API from **`http://127.0.0.1:8000`**:
 
 ```powershell
 python scripts/start.py --build
 ```
 
-### Split Dev Mode (Hot Reload)
+### 3. Split Dev Mode (Hot Reload)
 
-Run Vite HMR (`http://localhost:5173`) + FastAPI (`http://127.0.0.1:8000`, proxied via `/api`) together:
+Runs Vite HMR (`http://localhost:5173`, proxying `/api` -> `:8000`) alongside FastAPI (`http://127.0.0.1:8000`):
 
 ```powershell
 python scripts/dev.py
 ```
 
-## Environment Variables & Swapping Providers
-
-Copy `.env.example` to `.env`. Every external capability sits behind an interface in `backend/app/providers/interfaces.py` and defaults to `mock` so the entire application works offline:
-
-| Variable | Options | Default | Purpose |
-| --- | --- | --- | --- |
-| `PAGE_FETCHER_PROVIDER` | `mock` (more in Phase 2) | `mock` | Fetches product metadata/HTML |
-| `CHART_EXTRACTOR_PROVIDER` | `mock` (more in Phase 2) | `mock` | Extracts size charts from tables/OCR |
-| `REVIEW_SIGNAL_PROVIDER` | `mock` (more in Phase 2) | `mock` | Extracts structured fit signals from reviews |
-| `TRYON_PROVIDER` | `mock` (more in Phase 4/5) | `mock` | Generates virtual try-on previews |
-| `STYLE_NOTES_PROVIDER` | `mock` (more in Phase 5) | `mock` | Generates schema-validated neutral style notes |
-| `OBJECT_STORAGE_PROVIDER` | `mock` (more in Phase 4) | `mock` | Temporary signed storage for photos |
-| `MAILER_PROVIDER` | `mock` (more in Phase 3) | `mock` | Sends verification & reset emails |
-
-## Tests & Budgets
+### 4. Standalone Offline Mock Mode (`VITE_API_MODE=mock`)
 
 ```powershell
-# Backend tests & lint
+cd frontend
+$env:VITE_API_MODE="mock"
+npm run dev
+```
+
+---
+
+## Which Flows Use Fixtures vs Live Adapters
+
+- **Two Sample Tees (`Sample Tee A`, `Sample Tee B`)**: Seeded sample brands (`Sample Heritage Studio` and `Sample Workwear Co.`) with fixed chest charts (`100 cm` maps to `M` on Tee A and `S` on Tee B) and sample review notes, labelled `SAMPLE` in both `live` and `mock` modes.
+- **Retailer link intake (`POST /api/v1/products/resolve`) & Chart OCR scan (`POST /api/v1/products/{id}/chart/scan`)**: Public URL links that are not recognized samples cleanly return `needs_chart` so shoppers can upload a chart screenshot (validated via Pillow in `live` mode, returning an editable draft requiring unit/basis/chart-kind confirmation) or enter rows manually.
+- **Virtual Try-On (`TRYON_PROVIDER`)**:
+  - Defaults to `TRYON_PROVIDER=mock`, which reports `mode: "demo"` and serves labelled sample before/after pairs (`/brand/sample-before.svg`, `/brand/sample-after-tee.svg`) along with delayed, expired, and failure scenario toggles.
+  - Setting `TRYON_PROVIDER` to a non-mock provider enables `mode: "live"` requiring versioned user consent and `>= 512x768` EXIF-stripped image upload, and explicitly surfaces `TRYON_PROVIDER_UNAVAILABLE` if the upstream adapter is unconfigured rather than silently switching to `demo`.
+
+---
+
+## Verification & Test Commands
+
+```powershell
+# Backend lint, formatting, fit-engine property tests, and /api/v1 suite
 cd backend
-python -m pytest -v
 python -m ruff check app tests
 python -m ruff format --check app tests
+python -m pytest -v
 
-# Frontend lint, unit tests, production build & bundle budgets
-cd frontend
+# Frontend lint, format check, typecheck, unit tests, production build & budgets
+cd ..\frontend
 npm run lint
+npx prettier --check "src/**/*.{ts,tsx,css}" "e2e/**/*.ts"
 npm run typecheck
 npm run test
 npm run build
-node ../scripts/check_budgets.mjs
+node ..\scripts\check_budgets.mjs
 
-# End-to-end & axe accessibility checks
+# End-to-end Playwright + axe WCAG 2.2 AA (offline mock preview server)
+$env:VITE_API_MODE="mock"
+npm run build
 npm run test:e2e
+
+# End-to-end Playwright + axe against running live FastAPI on port 8000
+Remove-Item Env:VITE_API_MODE -ErrorAction SilentlyContinue
+npm run build
+# Start `python scripts/start.py` in another terminal first, then:
+$env:PW_BASE_URL="http://127.0.0.1:8000"
+npx playwright test
+
+# Mobile Lighthouse performance & accessibility audit
+npm run test:lighthouse
 ```

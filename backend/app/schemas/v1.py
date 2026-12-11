@@ -1,0 +1,213 @@
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class UserSummary(BaseModel):
+    id: str
+    email: str | None
+    display_name: str
+    is_guest: bool
+
+
+class SessionResponse(BaseModel):
+    authenticated: bool
+    user: UserSummary
+    csrf_token: str
+
+
+class AuthCredentialsRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=8, max_length=128)
+
+
+class ChartRowSchema(BaseModel):
+    size_label: str = Field(min_length=1, max_length=16)
+    chest_min: float | None = Field(default=None, ge=20, le=220)
+    chest_max: float | None = Field(default=None, ge=20, le=220)
+    shoulder_min: float | None = Field(default=None, ge=15, le=90)
+    shoulder_max: float | None = Field(default=None, ge=15, le=90)
+    length_min: float | None = Field(default=None, ge=20, le=160)
+    length_max: float | None = Field(default=None, ge=20, le=160)
+
+
+class ChartPreviewSchema(BaseModel):
+    chart_kind: Literal["body", "garment"]
+    unit: Literal["cm", "in"]
+    measurement_basis: Literal["circumference", "laid_flat"]
+    source: str
+    rows: list[ChartRowSchema]
+
+
+class ProductSummary(BaseModel):
+    product_id: str
+    title: str
+    brand: str
+    variant: str
+    image_url: str | None
+    chart_status: Literal["ready", "needs_chart", "needs_confirmation", "unsupported"]
+    required_measurements: list[Literal["chest", "shoulder", "length"]]
+    source_kind: Literal["sample", "retailer_import", "manual", "screenshot_ocr"]
+    tryon_supported: bool
+    is_sample: bool = False
+    chart_preview: ChartPreviewSchema | None = None
+
+
+class ResolveProductRequest(BaseModel):
+    url: str = Field(min_length=4, max_length=2048)
+    variant: str | None = Field(default=None, max_length=120)
+
+
+class ManualProductRequest(BaseModel):
+    title: str = Field(min_length=2, max_length=200)
+    brand: str = Field(min_length=1, max_length=100)
+    category: Literal["tshirt", "top", "shirt"] = "tshirt"
+    variant: str | None = Field(default=None, max_length=120)
+
+
+class ChartDraftResponse(BaseModel):
+    product_id: str
+    chart_kind: Literal["body", "garment"]
+    unit: Literal["cm", "in"]
+    measurement_basis: Literal["circumference", "laid_flat"]
+    confidence: float = Field(ge=0.0, le=1.0)
+    rows: list[ChartRowSchema]
+    warnings: list[str]
+
+
+class ConfirmChartRequest(BaseModel):
+    chart_kind: Literal["body", "garment"]
+    unit: Literal["cm", "in"]
+    measurement_basis: Literal["circumference", "laid_flat"]
+    source: Literal["manual", "screenshot_ocr", "retailer_verified"]
+    rows: list[ChartRowSchema] = Field(min_length=1, max_length=24)
+
+
+class RecommendationRequest(BaseModel):
+    product_id: str = Field(min_length=1, max_length=64)
+    measurements: dict[str, float] = Field(default_factory=dict)
+    unit: Literal["cm", "in"] = "cm"
+    preference: Literal["snug", "regular", "relaxed"] = "regular"
+    profile_id: str | None = Field(default=None, max_length=64)
+
+
+class SizeOptionDetail(BaseModel):
+    size_label: str
+    chart_range_text: str
+    reason: str
+
+
+class EvidenceItem(BaseModel):
+    source_type: Literal["product_chart", "measurement", "review_signal", "brand_memory"]
+    summary: str
+    count: int | None = None
+    value: float | None = None
+    unit: str | None = None
+
+
+class RecommendationResponse(BaseModel):
+    id: str
+    product_id: str
+    product_title: str
+    brand: str
+    is_sample: bool = False
+    status: Literal["recommended", "needs_input", "outside_chart"]
+    best_size: SizeOptionDetail | None
+    alternative: SizeOptionDetail | None
+    confidence: Literal["high", "medium", "low"]
+    measurements_used: dict[str, float]
+    unit: Literal["cm", "in"]
+    preference: Literal["snug", "regular", "relaxed"]
+    chart_evidence: list[EvidenceItem]
+    review_evidence: list[EvidenceItem]
+    missing_fields: list[str]
+    next_action: str | None = None
+    tryon_eligible: bool
+    feedback_outcome: Literal["too_small", "just_right", "too_large"] | None = None
+    feedback_area: str | None = None
+    created_at: datetime
+
+
+class AcceptedFileLimits(BaseModel):
+    max_bytes: int
+    min_width: int
+    min_height: int
+    mime_types: list[str]
+
+
+class TryOnCapabilitiesResponse(BaseModel):
+    mode: Literal["live", "demo", "unavailable"]
+    provider_name: str
+    consent_version: str
+    retention_summary: str
+    accepted_file_limits: AcceptedFileLimits
+
+
+class TryOnJobCreateResponse(BaseModel):
+    job_id: str
+    state: Literal["queued", "processing", "ready", "failed", "cancelled", "expired"]
+
+
+class ErrorDetailSchema(BaseModel):
+    code: str
+    message: str
+    field: str | None = None
+
+
+class TryOnJobStatusResponse(BaseModel):
+    job_id: str
+    state: Literal["queued", "processing", "ready", "failed", "cancelled", "expired"]
+    stage: str
+    original_url: str | None = None
+    result_url: str | None = None
+    expires_at: datetime | None = None
+    mode: Literal["live", "demo"]
+    error: ErrorDetailSchema | None = None
+
+
+class StyleFeedbackRequest(BaseModel):
+    job_id: str = Field(min_length=1, max_length=64)
+    occasion: str | None = Field(default=None, max_length=80)
+    opt_in: Literal[True]
+
+
+class StyleFeedbackResponse(BaseModel):
+    color_harmony: str
+    occasion_notes: str
+    styling_options: list[str]
+    source: str
+
+
+class BrandSizeEntry(BaseModel):
+    brand: str = Field(min_length=1, max_length=100)
+    size_label: str = Field(min_length=1, max_length=16)
+
+
+class ProfileCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    unit: Literal["cm", "in"] = "cm"
+    default_preference: Literal["snug", "regular", "relaxed"] = "regular"
+    measurements: dict[str, float] = Field(default_factory=dict)
+    brand_sizes: list[BrandSizeEntry] = Field(default_factory=list)
+
+
+class ProfileResponse(ProfileCreateRequest):
+    id: str
+    created_at: datetime
+
+
+class FeedbackRequest(BaseModel):
+    outcome: Literal["too_small", "just_right", "too_large"]
+    area: Literal["chest", "shoulders", "length"] | None = None
+
+
+class ShareSummaryResponse(BaseModel):
+    token: str
+    expires_at: datetime
+    brand: str
+    product_title: str
+    best_size: SizeOptionDetail
+    alternative: SizeOptionDetail | None = None
+    confidence: str
+    chart_evidence: list[EvidenceItem]

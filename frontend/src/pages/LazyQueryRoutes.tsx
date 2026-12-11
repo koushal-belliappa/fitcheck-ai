@@ -1,33 +1,25 @@
-import { lazy } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Route, Routes } from "react-router-dom";
-
-const AppHomePage = lazy(() => import("./AppHomePage"));
-const BrandSheetPage = lazy(() => import("./BrandSheetPage"));
-const LegalPage = lazy(() => import("./LegalPage"));
-const NotFoundPage = lazy(() => import("./NotFoundPage"));
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 30_000,
-      refetchOnWindowFocus: false,
-    },
-  },
-});
+import AppHomePage from "./AppHomePage";
+import BrandSheetPage from "./BrandSheetPage";
+import LegalPage from "./LegalPage";
+import NotFoundPage from "./NotFoundPage";
+import PersonalToolsPage from "./PersonalToolsPage";
+import PublicSharePage from "./PublicSharePage";
 
 export default function LazyQueryRoutes() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <Routes>
-        <Route path="/check" element={<AppHomePage />} />
-        <Route path="/brand" element={<BrandSheetPage />} />
-        <Route path="/terms" element={<LegalPage kind="terms" />} />
-        <Route path="/privacy" element={<LegalPage kind="privacy" />} />
-        <Route path="/forgot-password" element={<LegalPage kind="forgot" />} />
-        <Route path="/create-account" element={<LegalPage kind="signup" />} />
-        <Route path="*" element={<NotFoundPage />} />
-      </Routes>
-    </QueryClientProvider>
+    <Routes>
+      <Route path="/app" element={<AppHomePage />} />
+      <Route path="/check" element={<AppHomePage />} />
+      <Route path="/tools" element={<PersonalToolsPage />} />
+      <Route path="/share/:token" element={<PublicSharePage />} />
+      <Route path="/brand" element={<BrandSheetPage />} />
+      <Route path="/terms" element={<LegalPage kind="terms" />} />
+      <Route path="/privacy" element={<LegalPage kind="privacy" />} />
+      <Route path="/contact" element={<LegalPage kind="contact" />} />
+      <Route path="/forgot-password" element={<LegalPage kind="forgot-password" />} />
+      <Route path="/create-account" element={<LegalPage kind="create-account" />} />
+      <Route path="*" element={<NotFoundPage />} />
+    </Routes>
   );
 }

@@ -1,0 +1,145 @@
+{
+  "happy_path": {
+    "id": "rec-sample-a-100",
+    "product_id": "sample-tee-a",
+    "product_title": "Sample Tee A — Evergreen Cotton Crew",
+    "brand": "Sample Heritage Studio",
+    "is_sample": true,
+    "status": "recommended",
+    "best_size": {
+      "size_label": "M",
+      "chart_range_text": "97–101 cm chest",
+      "reason": "100 cm sits squarely inside Sample Heritage Studio's 97–101 cm Medium range for a Regular fit."
+    },
+    "alternative": {
+      "size_label": "L",
+      "chart_range_text": "102–106 cm chest",
+      "reason": "Size up to L if you prefer extra room across the chest and shoulders."
+    },
+    "confidence": "high",
+    "measurements_used": { "chest": 100 },
+    "unit": "cm",
+    "preference": "regular",
+    "chart_evidence": [
+      {
+        "source_type": "product_chart",
+        "summary": "Body chart (cm, circumference): M covers 97–101 cm.",
+        "count": null,
+        "value": 97,
+        "unit": "cm"
+      },
+      {
+        "source_type": "measurement",
+        "summary": "Chest entered as 100 cm.",
+        "count": null,
+        "value": 100,
+        "unit": "cm"
+      }
+    ],
+    "review_evidence": [
+      {
+        "source_type": "review_signal",
+        "summary": "Sample reviews: shoulders feel slightly fitted (note only; chart range unchanged).",
+        "count": 14,
+        "value": null,
+        "unit": null
+      }
+    ],
+    "missing_fields": [],
+    "next_action": null,
+    "tryon_eligible": true,
+    "feedback_outcome": null,
+    "feedback_area": null,
+    "created_at": "2026-12-10T18:00:00Z"
+  },
+  "between_sizes": {
+    "id": "rec-between-101-5",
+    "product_id": "sample-tee-a",
+    "product_title": "Sample Tee A — Evergreen Cotton Crew",
+    "brand": "Sample Heritage Studio",
+    "is_sample": true,
+    "status": "recommended",
+    "best_size": {
+      "size_label": "M",
+      "chart_range_text": "97–101 cm chest",
+      "reason": "101.5 cm sits on the upper edge between M (97–101 cm) and L (102–106 cm)."
+    },
+    "alternative": {
+      "size_label": "L",
+      "chart_range_text": "102–106 cm chest",
+      "reason": "L adds +5 cm chest room if you prefer not to wear near the top of M."
+    },
+    "confidence": "medium",
+    "measurements_used": { "chest": 101.5 },
+    "unit": "cm",
+    "preference": "regular",
+    "chart_evidence": [
+      {
+        "source_type": "product_chart",
+        "summary": "Between M (97–101 cm) and L (102–106 cm) boundary.",
+        "count": null,
+        "value": 101.5,
+        "unit": "cm"
+      }
+    ],
+    "review_evidence": [],
+    "missing_fields": [],
+    "next_action": "Compare M and L side by side or switch fit preference to Relaxed if you want L.",
+    "tryon_eligible": true,
+    "feedback_outcome": null,
+    "feedback_area": null,
+    "created_at": "2026-12-10T18:00:00Z"
+  },
+  "outside_chart": {
+    "id": "rec-outside-130",
+    "product_id": "sample-tee-a",
+    "product_title": "Sample Tee A — Evergreen Cotton Crew",
+    "brand": "Sample Heritage Studio",
+    "is_sample": true,
+    "status": "outside_chart",
+    "best_size": null,
+    "alternative": null,
+    "confidence": "low",
+    "measurements_used": { "chest": 130 },
+    "unit": "cm",
+    "preference": "regular",
+    "chart_evidence": [
+      {
+        "source_type": "product_chart",
+        "summary": "Highest listed size XL ends at 112 cm chest.",
+        "count": null,
+        "value": 112,
+        "unit": "cm"
+      }
+    ],
+    "review_evidence": [],
+    "missing_fields": [],
+    "next_action": "130 cm exceeds the largest listed size (112 cm). Check the brand's extended sizing or edit your measurement.",
+    "tryon_eligible": false,
+    "feedback_outcome": null,
+    "feedback_area": null,
+    "created_at": "2026-12-10T18:00:00Z"
+  },
+  "needs_input": {
+    "id": "rec-missing-input",
+    "product_id": "sample-tee-a",
+    "product_title": "Sample Tee A — Evergreen Cotton Crew",
+    "brand": "Sample Heritage Studio",
+    "is_sample": true,
+    "status": "needs_input",
+    "best_size": null,
+    "alternative": null,
+    "confidence": "low",
+    "measurements_used": {},
+    "unit": "cm",
+    "preference": "regular",
+    "chart_evidence": [],
+    "review_evidence": [],
+    "missing_fields": ["chest"],
+    "next_action": "Enter your chest measurement to compare against the product size chart.",
+    "tryon_eligible": false,
+    "feedback_outcome": null,
+    "feedback_area": null,
+    "created_at": "2026-12-10T18:00:00Z"
+  }
+}

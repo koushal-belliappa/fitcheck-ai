@@ -1,6 +1,46 @@
 @import "tailwindcss";
 
 @font-face {
+  font-family: "Barlow Condensed";
+  src: url("/fonts/barlow-condensed-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Barlow Condensed";
+  src: url("/fonts/barlow-condensed-700.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "DM Sans";
+  src: url("/fonts/dm-sans-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "DM Sans";
+  src: url("/fonts/dm-sans-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "DM Sans";
+  src: url("/fonts/dm-sans-700.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   font-family: "Space Grotesk";
   src: url("/fonts/space-grotesk-500.woff2") format("woff2");
   font-weight: 500;
@@ -16,148 +56,135 @@
   font-display: swap;
 }
 
-@font-face {
-  font-family: "Inter";
-  src: url("/fonts/inter-400.woff2") format("woff2");
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Inter";
-  src: url("/fonts/inter-500.woff2") format("woff2");
-  font-weight: 500;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Inter";
-  src: url("/fonts/inter-600.woff2") format("woff2");
-  font-weight: 600;
-  font-style: normal;
-  font-display: swap;
-}
-
-:root,
-[data-theme="light"] {
-  --forest: #0f6b5c;
-  --forest-hover: #0b5549;
-  --on-forest: #ffffff;
-  --deep: #0b3d35;
-  --mist: #ddeee9;
-  --mist-surface: #ddeee9;
-  --paper: #f6f4ef;
+:root {
+  color-scheme: light;
+  --paper: #f5f1e8;
   --surface: #ffffff;
-  --ink: #1b1b1f;
-  --muted: #5a5a62;
-  --line: #e3ded3;
-  --field-border: #8e8878;
+  --surface-alt: #efe9dc;
+  --table-edge: #e5dec9;
+  --forest: #123d32;
+  --forest-hover: #0b2a22;
+  --forest-ink: #ffffff;
+  --deep: #0b2720;
+  --deep-surface: #12332a;
+  --marigold: #eabc49;
+  --marigold-ink: #18211e;
+  --mist: #e2ece8;
+  --ink: #18211e;
+  --muted: #515c58;
+  --line: #dfd8ca;
+  --field-border: #878070;
   --warn-bg: #fbefd5;
   --warn-text: #5c3d00;
-  --error-bg: #fef3f2;
-  --error-text: #912018;
-  --error-border: #f04438;
-  --focus-ring: #0f6b5c;
-  --on-deep: #ffffff;
-  --on-deep-muted: #c9e4dc;
+  --danger-bg: #fce9e7;
+  --danger-text: #7a1e17;
+  --capsule-bg: rgba(18, 61, 50, 0.12);
+  --capsule-border: rgba(18, 61, 50, 0.24);
+  --capsule-active-bg: #123d32;
+  --capsule-active-ink: #ffffff;
+  --card-shadow: 0 18px 42px rgba(24, 33, 30, 0.08);
 }
 
-[data-theme="dark"] {
-  --forest: #4fb8a3;
-  --forest-hover: #65c6b3;
-  --on-forest: #0b1f1a;
-  --deep: #0b3d35;
-  --mist: #ddeee9;
-  --mist-surface: #17332d;
-  --paper: #101412;
-  --surface: #181d1b;
-  --ink: #ecefea;
-  --muted: #a3aba7;
-  --line: #2a322f;
-  --field-border: #6c7672;
-  --warn-bg: #2e2412;
-  --warn-text: #f7d89c;
-  --error-bg: #2c1414;
-  --error-text: #fda29b;
-  --error-border: #f97066;
-  --focus-ring: #4fb8a3;
-  --on-deep: #ffffff;
-  --on-deep-muted: #c9e4dc;
+:root.dark {
+  color-scheme: dark;
+  --paper: #121615;
+  --surface: #1a201e;
+  --surface-alt: #222926;
+  --table-edge: #2a322f;
+  --forest: #6fd4b8;
+  --forest-hover: #8ae0c7;
+  --forest-ink: #0c211b;
+  --deep: #0b2720;
+  --deep-surface: #12332a;
+  --marigold: #eabc49;
+  --marigold-ink: #18211e;
+  --mist: #1e2e29;
+  --ink: #eef2f0;
+  --muted: #a4b0ac;
+  --line: #2b3430;
+  --field-border: #6d7772;
+  --warn-bg: #3d2e10;
+  --warn-text: #f9df9f;
+  --danger-bg: #3e1c1a;
+  --danger-text: #fad0cc;
+  --capsule-bg: rgba(11, 39, 32, 0.72);
+  --capsule-border: rgba(111, 212, 184, 0.28);
+  --capsule-active-bg: #6fd4b8;
+  --capsule-active-ink: #0c211b;
+  --card-shadow: 0 22px 48px rgba(0, 0, 0, 0.35);
 }
 
-@theme {
-  --color-forest: var(--forest);
-  --color-forest-hover: var(--forest-hover);
-  --color-on-forest: var(--on-forest);
-  --color-deep: var(--deep);
-  --color-mist: var(--mist);
-  --color-mist-surface: var(--mist-surface);
-  --color-paper: var(--paper);
-  --color-surface: var(--surface);
-  --color-ink: var(--ink);
-  --color-muted: var(--muted);
-  --color-line: var(--line);
-  --color-field-border: var(--field-border);
-  --color-warn-bg: var(--warn-bg);
-  --color-warn-text: var(--warn-text);
-
-  --font-display: "Space Grotesk", system-ui, -apple-system, sans-serif;
-  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
-
-  --radius-control: 12px;
-  --radius-button: 14px;
-  --radius-card: 16px;
-  --radius-sheet: 24px;
+html,
+body {
+  background-color: var(--paper);
+  color: var(--ink);
+  font-family:
+    "DM Sans",
+    system-ui,
+    -apple-system,
+    sans-serif;
+  font-size: 16px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
 }
 
-@layer base {
-  html {
-    background-color: var(--paper);
-    color: var(--ink);
-    font-family:
-      "Inter",
-      system-ui,
-      -apple-system,
-      sans-serif;
-    font-size: 16px;
-    line-height: 1.5;
-    -webkit-font-smoothing: antialiased;
-  }
+.font-display {
+  font-family: "Barlow Condensed", "DM Sans", system-ui, sans-serif;
+  letter-spacing: -0.015em;
+}
 
-  body {
-    margin: 0;
-    min-height: 100dvh;
-    background-color: var(--paper);
-    color: var(--ink);
-    overflow-x: clip;
-  }
+.font-brand {
+  font-family: "Space Grotesk", system-ui, sans-serif;
+}
 
-  h1,
-  h2,
-  h3,
-  h4 {
-    font-family:
-      "Space Grotesk",
-      system-ui,
-      -apple-system,
-      sans-serif;
-    letter-spacing: -0.02em;
-  }
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
 
-  a,
-  button,
-  input,
-  select,
-  textarea {
-    font: inherit;
-  }
+.cutting-table-grid {
+  background-color: var(--paper);
+  background-image:
+    linear-gradient(to right, rgba(24, 33, 30, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(24, 33, 30, 0.045) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
 
-  :focus-visible {
-    outline: 3px solid var(--focus-ring);
-    outline-offset: 2px;
-  }
+:root.dark .cutting-table-grid {
+  background-color: var(--paper);
+  background-image:
+    linear-gradient(to right, rgba(238, 242, 240, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(238, 242, 240, 0.045) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+.sewn-label {
+  position: relative;
+  background-color: var(--surface);
+  border: 1.5px solid var(--line);
+  box-shadow: var(--card-shadow);
+}
+
+.sewn-label-inner {
+  border: 1px dashed var(--field-border);
+}
+
+.liquid-capsule {
+  background-color: var(--capsule-bg);
+  border: 1px solid var(--capsule-border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+*:focus-visible {
+  outline: 2px solid var(--forest);
+  outline-offset: 2px;
+}
+
+[data-dark-surface="true"] *:focus-visible {
+  outline: 2px solid var(--marigold);
+  outline-offset: 2px;
 }
 
 .theme-switching *,

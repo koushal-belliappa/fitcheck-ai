@@ -65,7 +65,7 @@ export function Logo({
 
       {variant === "lockup" && (
         <span
-          className="font-display leading-none tracking-[-0.02em] whitespace-nowrap"
+          className="font-brand leading-none tracking-[-0.02em] whitespace-nowrap"
           style={{ fontSize: `${fontSize}px` }}
         >
           <span style={{ fontWeight: 700, color: wordColor }}>FitCheck</span>

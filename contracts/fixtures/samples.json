@@ -1,0 +1,50 @@
+[
+  {
+    "product_id": "sample-tee-a",
+    "title": "Sample Tee A — Evergreen Cotton Crew",
+    "brand": "Sample Heritage Studio",
+    "variant": "Evergreen",
+    "image_url": "/brand/sample-tee-a.svg",
+    "chart_status": "ready",
+    "required_measurements": ["chest"],
+    "source_kind": "sample",
+    "tryon_supported": true,
+    "is_sample": true,
+    "chart_preview": {
+      "chart_kind": "body",
+      "unit": "cm",
+      "measurement_basis": "circumference",
+      "source": "sample",
+      "rows": [
+        { "size_label": "S", "chest_min": 91, "chest_max": 96 },
+        { "size_label": "M", "chest_min": 97, "chest_max": 101 },
+        { "size_label": "L", "chest_min": 102, "chest_max": 106 },
+        { "size_label": "XL", "chest_min": 107, "chest_max": 112 }
+      ]
+    }
+  },
+  {
+    "product_id": "sample-tee-b",
+    "title": "Sample Tee B — Boxy Heavyweight Tee",
+    "brand": "Sample Workwear Co.",
+    "variant": "Forest Slate",
+    "image_url": "/brand/sample-tee-b.svg",
+    "chart_status": "ready",
+    "required_measurements": ["chest"],
+    "source_kind": "sample",
+    "tryon_supported": true,
+    "is_sample": true,
+    "chart_preview": {
+      "chart_kind": "body",
+      "unit": "cm",
+      "measurement_basis": "circumference",
+      "source": "sample",
+      "rows": [
+        { "size_label": "XS", "chest_min": 91, "chest_max": 96 },
+        { "size_label": "S", "chest_min": 97, "chest_max": 101 },
+        { "size_label": "M", "chest_min": 102, "chest_max": 106 },
+        { "size_label": "L", "chest_min": 107, "chest_max": 112 }
+      ]
+    }
+  }
+]

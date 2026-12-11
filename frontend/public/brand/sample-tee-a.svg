@@ -1,0 +1,9 @@
+<svg viewBox="0 0 320 360" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Sample Tee A Evergreen Cotton Crew illustration">
+  <rect width="320" height="360" rx="20" fill="#F5F1E8"/>
+  <ellipse cx="160" cy="306" rx="76" ry="12" fill="#18211E" opacity="0.14"/>
+  <path d="M114 68 L48 108 L74 166 L104 150 L104 292 L216 292 L216 150 L246 166 L272 108 L206 68 Q160 94 114 68 Z" fill="#123D32" stroke="#0C2A22" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M114 68 Q160 96 206 68" fill="none" stroke="#1E5B4B" stroke-width="8" stroke-linecap="round"/>
+  <path d="M104 166 H216 M124 166 V174 M142 166 V171 M160 166 V175 M178 166 V171 M196 166 V174" stroke="#EABC49" stroke-width="3" stroke-linecap="round"/>
+  <rect x="20" y="18" width="74" height="26" rx="8" fill="#123D32"/>
+  <text x="57" y="36" text-anchor="middle" font-family="'DM Sans', sans-serif" font-weight="700" font-size="12" fill="#F5F1E8">SAMPLE</text>
+</svg>

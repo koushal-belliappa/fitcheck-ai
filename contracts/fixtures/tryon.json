@@ -1,0 +1,57 @@
+{
+  "capabilities": {
+    "mode": "demo",
+    "provider_name": "FitCheck Sample Try-On Fixture",
+    "consent_version": "2026-12-v1",
+    "retention_summary": "In demo mode, sample preview fixtures are used and no personal photo is uploaded. Live mode deletes temporary photos automatically after completion or within 1 hour.",
+    "accepted_file_limits": {
+      "max_bytes": 8388608,
+      "min_width": 512,
+      "min_height": 768,
+      "mime_types": ["image/jpeg", "image/png", "image/webp"]
+    }
+  },
+  "job_ready": {
+    "job_id": "job-sample-ready",
+    "state": "ready",
+    "stage": "Preview ready",
+    "original_url": "/brand/sample-before.svg",
+    "result_url": "/brand/sample-after-tee.svg",
+    "expires_at": "2026-12-10T19:00:00Z",
+    "mode": "demo",
+    "error": null
+  },
+  "job_expired": {
+    "job_id": "job-sample-expired",
+    "state": "expired",
+    "stage": "Auto-deleted after 1 hour retention window",
+    "original_url": null,
+    "result_url": null,
+    "expires_at": "2026-12-10T17:00:00Z",
+    "mode": "demo",
+    "error": null
+  },
+  "job_failed": {
+    "job_id": "job-provider-failed",
+    "state": "failed",
+    "stage": "Try-on provider error",
+    "original_url": null,
+    "result_url": null,
+    "expires_at": null,
+    "mode": "live",
+    "error": {
+      "code": "TRYON_PROVIDER_UNAVAILABLE",
+      "message": "Virtual try-on provider timed out. Your size recommendation is unaffected.",
+      "field": null
+    }
+  },
+  "style_feedback": {
+    "color_harmony": "Evergreen cotton pairs cleanly with raw indigo denim, stone chinos, or warm cream tailoring.",
+    "occasion_notes": "Works well for casual daytime errands, travel, or layered under an unlined overshirt.",
+    "styling_options": [
+      "Wear untucked with straight-leg ecru or khaki trousers for relaxed contrast.",
+      "Layer beneath an open charcoal overshirt to highlight the ribbed crew collar."
+    ],
+    "source": "sample_style_notes"
+  }
+}

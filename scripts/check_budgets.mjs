@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 
-const DIST_ASSETS = path.resolve(process.cwd(), "frontend", "dist", "assets");
-const DIST_HTML = path.resolve(process.cwd(), "frontend", "dist", "index.html");
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const DIST_ASSETS = path.join(ROOT, "frontend", "dist", "assets");
+const DIST_HTML = path.join(ROOT, "frontend", "dist", "index.html");
 
 if (!fs.existsSync(DIST_HTML) || !fs.existsSync(DIST_ASSETS)) {
   console.error("Build output not found at frontend/dist. Run `npm run build` in frontend first.");
@@ -24,12 +26,20 @@ while ((match = scriptRegex.exec(html)) !== null) {
 const stats = files.map((file) => {
   const buf = fs.readFileSync(path.join(DIST_ASSETS, file));
   const gz = zlib.gzipSync(buf, { level: 9 });
+  const lower = file.toLowerCase();
+  const text = buf.toString("utf8");
+  const is3DChunk =
+    !referencedInHtml.has(file) &&
+    (lower.includes("scene3d") ||
+      lower.includes("three") ||
+      text.includes("WebGLRenderer") ||
+      text.includes("ExtrudeGeometry"));
   return {
     file,
     rawBytes: buf.length,
     gzipBytes: gz.length,
     isInitial: referencedInHtml.has(file),
-    is3DChunk: file.toLowerCase().includes("scene3d") || file.toLowerCase().includes("three"),
+    is3DChunk,
   };
 });
 
@@ -53,7 +63,9 @@ for (const s of stats) {
   }
 }
 
-// Also count SignInPage chunk if it's a separate route chunk
+// Check both initial FrontPage (index + FrontPage chunk) and SignInPage (index + SignInPage chunk)
+const frontChunk = stats.find((s) => s.file.toLowerCase().includes("frontpage"));
+const frontGzipBytes = initialGzipBytes + (frontChunk && !frontChunk.isInitial ? frontChunk.gzipBytes : 0);
 const signInChunk = stats.find((s) => s.file.toLowerCase().includes("signinpage"));
 const signInGzipBytes = initialGzipBytes + (signInChunk && !signInChunk.isInitial ? signInChunk.gzipBytes : 0);
 
@@ -62,15 +74,22 @@ const CHUNK_3D_LIMIT_BYTES = 400 * 1024;
 
 console.log("\nSummary:");
 console.log(
-  `  Initial + Sign-in route JS (gzipped): ${(signInGzipBytes / 1024).toFixed(2)} KB (raw initial: ${(initialRawBytes / 1024).toFixed(2)} KB) — limit: 150.00 KB`
+  `  Front page (/) initial JS (gzipped):  ${(frontGzipBytes / 1024).toFixed(2)} KB — limit: 150.00 KB`
+);
+console.log(
+  `  Sign-in route JS (gzipped):           ${(signInGzipBytes / 1024).toFixed(2)} KB — limit: 150.00 KB`
 );
 console.log(
   `  Lazy 3D chunk(s) (gzipped):           ${(lazy3DGzipBytes / 1024).toFixed(2)} KB — limit: 400.00 KB`
 );
 
 let failed = false;
+if (frontGzipBytes > INITIAL_LIMIT_BYTES) {
+  console.error(`ERROR: Front page initial JS exceeds 150 KB gzipped budget (${(frontGzipBytes / 1024).toFixed(2)} KB).`);
+  failed = true;
+}
 if (signInGzipBytes > INITIAL_LIMIT_BYTES) {
-  console.error(`ERROR: Sign-in initial JS exceeds 150 KB gzipped budget (${(signInGzipBytes / 1024).toFixed(2)} KB).`);
+  console.error(`ERROR: Sign-in route JS exceeds 150 KB gzipped budget (${(signInGzipBytes / 1024).toFixed(2)} KB).`);
   failed = true;
 }
 if (lazy3DGzipBytes === 0) {

@@ -1,0 +1,1176 @@
+openapi: 3.1.0
+info:
+  title: FitCheck AI API
+  version: 1.0.0
+  description: >
+    Shared contract for FitCheck AI (/api/v1). Uses snake_case JSON, string IDs,
+    UTC ISO-8601 timestamps, an httpOnly session cookie (auto-initialized as guest on first visit),
+    and an X-CSRF-Token header on all state-changing mutations.
+servers:
+  - url: /api/v1
+    description: Same-origin API v1 base path
+
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: fitcheck_session
+    CsrfHeader:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+      description: Required on all POST, PUT, PATCH, and DELETE requests.
+
+  schemas:
+    ErrorDetail:
+      type: object
+      required: [code, message, field]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        field:
+          type: [string, "null"]
+    StandardError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+
+    UserSummary:
+      type: object
+      required: [id, email, display_name, is_guest]
+      properties:
+        id:
+          type: string
+        email:
+          type: [string, "null"]
+        display_name:
+          type: string
+        is_guest:
+          type: boolean
+
+    SessionResponse:
+      type: object
+      required: [authenticated, user, csrf_token]
+      properties:
+        authenticated:
+          type: boolean
+        user:
+          $ref: "#/components/schemas/UserSummary"
+        csrf_token:
+          type: string
+
+    AuthCredentialsRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+
+    ChartRow:
+      type: object
+      required: [size_label]
+      properties:
+        size_label:
+          type: string
+          minLength: 1
+          maxLength: 16
+        chest_min:
+          type: [number, "null"]
+          minimum: 40
+          maximum: 220
+        chest_max:
+          type: [number, "null"]
+          minimum: 40
+          maximum: 220
+        shoulder_min:
+          type: [number, "null"]
+          minimum: 25
+          maximum: 80
+        shoulder_max:
+          type: [number, "null"]
+          minimum: 25
+          maximum: 80
+        length_min:
+          type: [number, "null"]
+          minimum: 35
+          maximum: 150
+        length_max:
+          type: [number, "null"]
+          minimum: 35
+          maximum: 150
+
+    ProductSummary:
+      type: object
+      required:
+        - product_id
+        - title
+        - brand
+        - variant
+        - image_url
+        - chart_status
+        - required_measurements
+        - source_kind
+        - tryon_supported
+      properties:
+        product_id:
+          type: string
+        title:
+          type: string
+        brand:
+          type: string
+        variant:
+          type: string
+        image_url:
+          type: [string, "null"]
+        chart_status:
+          type: string
+          enum: [ready, needs_chart, needs_confirmation, unsupported]
+        required_measurements:
+          type: array
+          items:
+            type: string
+            enum: [chest, shoulder, length]
+        source_kind:
+          type: string
+          enum: [sample, retailer_import, manual, screenshot_ocr]
+        tryon_supported:
+          type: boolean
+        is_sample:
+          type: boolean
+        chart_preview:
+          type: [object, "null"]
+          properties:
+            chart_kind:
+              type: string
+              enum: [body, garment]
+            unit:
+              type: string
+              enum: [cm, in]
+            measurement_basis:
+              type: string
+              enum: [circumference, laid_flat]
+            source:
+              type: string
+            rows:
+              type: array
+              items:
+                $ref: "#/components/schemas/ChartRow"
+
+    ResolveProductRequest:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          format: uri
+          maxLength: 2048
+        variant:
+          type: [string, "null"]
+          maxLength: 120
+
+    ManualProductRequest:
+      type: object
+      required: [title, brand, category]
+      properties:
+        title:
+          type: string
+          minLength: 2
+          maxLength: 200
+        brand:
+          type: string
+          minLength: 1
+          maxLength: 100
+        category:
+          type: string
+          enum: [tshirt, top, shirt]
+        variant:
+          type: [string, "null"]
+          maxLength: 120
+
+    ChartDraftResponse:
+      type: object
+      required: [product_id, chart_kind, unit, measurement_basis, confidence, rows, warnings]
+      properties:
+        product_id:
+          type: string
+        chart_kind:
+          type: string
+          enum: [body, garment]
+        unit:
+          type: string
+          enum: [cm, in]
+        measurement_basis:
+          type: string
+          enum: [circumference, laid_flat]
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+        rows:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChartRow"
+        warnings:
+          type: array
+          items:
+            type: string
+
+    ConfirmChartRequest:
+      type: object
+      required: [chart_kind, unit, measurement_basis, rows, source]
+      properties:
+        chart_kind:
+          type: string
+          enum: [body, garment]
+        unit:
+          type: string
+          enum: [cm, in]
+        measurement_basis:
+          type: string
+          enum: [circumference, laid_flat]
+        source:
+          type: string
+          enum: [manual, screenshot_ocr, retailer_verified]
+        rows:
+          type: array
+          minItems: 1
+          maxItems: 24
+          items:
+            $ref: "#/components/schemas/ChartRow"
+
+    RecommendationRequest:
+      type: object
+      required: [product_id, measurements, unit, preference]
+      properties:
+        product_id:
+          type: string
+        measurements:
+          type: object
+          additionalProperties:
+            type: number
+            minimum: 15
+            maximum: 250
+        unit:
+          type: string
+          enum: [cm, in]
+        preference:
+          type: string
+          enum: [snug, regular, relaxed]
+        profile_id:
+          type: [string, "null"]
+
+    SizeOptionDetail:
+      type: object
+      required: [size_label, chart_range_text, reason]
+      properties:
+        size_label:
+          type: string
+        chart_range_text:
+          type: string
+        reason:
+          type: string
+
+    EvidenceItem:
+      type: object
+      required: [source_type, summary]
+      properties:
+        source_type:
+          type: string
+          enum: [product_chart, measurement, review_signal, brand_memory]
+        summary:
+          type: string
+        count:
+          type: [integer, "null"]
+        value:
+          type: [number, "null"]
+        unit:
+          type: [string, "null"]
+
+    RecommendationResponse:
+      type: object
+      required:
+        - id
+        - product_id
+        - product_title
+        - brand
+        - status
+        - best_size
+        - alternative
+        - confidence
+        - measurements_used
+        - chart_evidence
+        - review_evidence
+        - missing_fields
+        - tryon_eligible
+        - created_at
+      properties:
+        id:
+          type: string
+        product_id:
+          type: string
+        product_title:
+          type: string
+        brand:
+          type: string
+        is_sample:
+          type: boolean
+        status:
+          type: string
+          enum: [recommended, needs_input, outside_chart]
+        best_size:
+          oneOf:
+            - $ref: "#/components/schemas/SizeOptionDetail"
+            - type: "null"
+        alternative:
+          oneOf:
+            - $ref: "#/components/schemas/SizeOptionDetail"
+            - type: "null"
+        confidence:
+          type: string
+          enum: [high, medium, low]
+        measurements_used:
+          type: object
+          additionalProperties:
+            type: number
+        unit:
+          type: string
+          enum: [cm, in]
+        preference:
+          type: string
+          enum: [snug, regular, relaxed]
+        chart_evidence:
+          type: array
+          items:
+            $ref: "#/components/schemas/EvidenceItem"
+        review_evidence:
+          type: array
+          items:
+            $ref: "#/components/schemas/EvidenceItem"
+        missing_fields:
+          type: array
+          items:
+            type: string
+        next_action:
+          type: [string, "null"]
+        tryon_eligible:
+          type: boolean
+        feedback_outcome:
+          type: [string, "null"]
+          enum: [too_small, just_right, too_large, null]
+        feedback_area:
+          type: [string, "null"]
+        created_at:
+          type: string
+          format: date-time
+
+    TryOnCapabilitiesResponse:
+      type: object
+      required: [mode, provider_name, consent_version, retention_summary, accepted_file_limits]
+      properties:
+        mode:
+          type: string
+          enum: [live, demo, unavailable]
+        provider_name:
+          type: string
+        consent_version:
+          type: string
+        retention_summary:
+          type: string
+        accepted_file_limits:
+          type: object
+          required: [max_bytes, min_width, min_height, mime_types]
+          properties:
+            max_bytes:
+              type: integer
+            min_width:
+              type: integer
+            min_height:
+              type: integer
+            mime_types:
+              type: array
+              items:
+                type: string
+
+    TryOnJobCreateResponse:
+      type: object
+      required: [job_id, state]
+      properties:
+        job_id:
+          type: string
+        state:
+          type: string
+          enum: [queued, processing, ready, failed, cancelled, expired]
+
+    TryOnJobStatusResponse:
+      type: object
+      required: [job_id, state, stage, result_url, expires_at, mode, error]
+      properties:
+        job_id:
+          type: string
+        state:
+          type: string
+          enum: [queued, processing, ready, failed, cancelled, expired]
+        stage:
+          type: string
+        original_url:
+          type: [string, "null"]
+        result_url:
+          type: [string, "null"]
+        expires_at:
+          type: [string, "null"]
+          format: date-time
+        mode:
+          type: string
+          enum: [live, demo]
+        error:
+          oneOf:
+            - $ref: "#/components/schemas/ErrorDetail"
+            - type: "null"
+
+    StyleFeedbackRequest:
+      type: object
+      required: [job_id, opt_in]
+      properties:
+        job_id:
+          type: string
+        occasion:
+          type: [string, "null"]
+          maxLength: 80
+        opt_in:
+          type: boolean
+          const: true
+
+    StyleFeedbackResponse:
+      type: object
+      required: [color_harmony, occasion_notes, styling_options, source]
+      properties:
+        color_harmony:
+          type: string
+        occasion_notes:
+          type: string
+        styling_options:
+          type: array
+          items:
+            type: string
+        source:
+          type: string
+
+    ProfileCreateRequest:
+      type: object
+      required: [name, unit, default_preference, measurements]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        unit:
+          type: string
+          enum: [cm, in]
+        default_preference:
+          type: string
+          enum: [snug, regular, relaxed]
+        measurements:
+          type: object
+          additionalProperties:
+            type: number
+        brand_sizes:
+          type: array
+          items:
+            type: object
+            required: [brand, size_label]
+            properties:
+              brand:
+                type: string
+              size_label:
+                type: string
+
+    ProfileResponse:
+      allOf:
+        - $ref: "#/components/schemas/ProfileCreateRequest"
+        - type: object
+          required: [id, created_at]
+          properties:
+            id:
+              type: string
+            created_at:
+              type: string
+              format: date-time
+
+    FeedbackRequest:
+      type: object
+      required: [outcome]
+      properties:
+        outcome:
+          type: string
+          enum: [too_small, just_right, too_large]
+        area:
+          type: [string, "null"]
+          enum: [chest, shoulders, length, null]
+
+    ShareSummaryResponse:
+      type: object
+      required: [token, expires_at, brand, product_title, best_size, alternative, confidence, chart_evidence]
+      properties:
+        token:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        brand:
+          type: string
+        product_title:
+          type: string
+        best_size:
+          $ref: "#/components/schemas/SizeOptionDetail"
+        alternative:
+          oneOf:
+            - $ref: "#/components/schemas/SizeOptionDetail"
+            - type: "null"
+        confidence:
+          type: string
+        chart_evidence:
+          type: array
+          items:
+            $ref: "#/components/schemas/EvidenceItem"
+
+paths:
+  /session:
+    get:
+      summary: Get or initialize guest/authenticated session and CSRF token
+      responses:
+        "200":
+          description: Active session state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionResponse"
+
+  /auth/register:
+    post:
+      summary: Create account and upgrade guest-owned private data
+      security:
+        - CsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuthCredentialsRequest"
+      responses:
+        "201":
+          description: Account created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StandardError"
+
+  /auth/login:
+    post:
+      summary: Sign in and migrate guest-owned session workspace items
+      security:
+        - CsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuthCredentialsRequest"
+      responses:
+        "200":
+          description: Authenticated session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionResponse"
+        "401":
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StandardError"
+
+  /auth/logout:
+    post:
+      summary: End session and rotate into a fresh guest session
+      security:
+        - CsrfHeader: []
+      responses:
+        "200":
+          description: Session ended
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionResponse"
+
+  /products/samples:
+    get:
+      summary: List the two SAMPLE demo T-shirts with verified charts
+      responses:
+        "200":
+          description: Two sample demo products
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ProductSummary"
+
+  /products/resolve:
+    post:
+      summary: Resolve a pasted product URL (returns private or sample product)
+      security:
+        - CsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResolveProductRequest"
+      responses:
+        "200":
+          description: Resolved product with chart status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductSummary"
+              examples:
+                happy_path:
+                  summary: Sample Tee resolved with ready chart
+                  value:
+                    product_id: sample-tee-a
+                    title: SAMPLE Tee A — Evergreen Cotton Crew
+                    brand: SAMPLE Heritage Studio
+                    variant: Forest Green
+                    image_url: /brand/sample-tee-a.svg
+                    chart_status: ready
+                    required_measurements: [chest]
+                    source_kind: sample
+                    tryon_supported: true
+                missing_chart:
+                  summary: Product resolved without an embedded size chart
+                  value:
+                    product_id: prod-missing-1
+                    title: Imported Relaxed Knit Tee
+                    brand: Example Shop
+                    variant: Navy
+                    image_url: null
+                    chart_status: needs_chart
+                    required_measurements: [chest]
+                    source_kind: retailer_import
+                    tryon_supported: false
+
+  /products/manual:
+    post:
+      summary: Create a private manual product owned by the active session or account
+      security:
+        - CsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ManualProductRequest"
+      responses:
+        "201":
+          description: Private product created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductSummary"
+
+  /products/{id}/chart/scan:
+    post:
+      summary: Extract an editable size-chart draft from an uploaded screenshot (owner-only)
+      security:
+        - CsrfHeader: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image:
+                  type: string
+                  format: binary
+      responses:
+        "200":
+          description: Editable OCR chart draft requiring confirmation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChartDraftResponse"
+        "422":
+          description: Unreadable or unsupported chart image
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StandardError"
+
+  /products/{id}/chart:
+    put:
+      summary: Confirm and save a private size chart for a product (owner-only)
+      security:
+        - CsrfHeader: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfirmChartRequest"
+      responses:
+        "200":
+          description: Updated product with ready chart
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductSummary"
+
+  /recommendations:
+    post:
+      summary: Compute deterministic size recommendation from chart and measurements
+      security:
+        - CsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RecommendationRequest"
+      responses:
+        "200":
+          description: Size recommendation result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecommendationResponse"
+              examples:
+                happy_path:
+                  summary: 100 cm chest on Sample Tee A -> M
+                  value:
+                    id: rec-sample-a-100
+                    product_id: sample-tee-a
+                    product_title: SAMPLE Tee A — Evergreen Cotton Crew
+                    brand: SAMPLE Heritage Studio
+                    status: recommended
+                    best_size:
+                      size_label: M
+                      chart_range_text: 97–101 cm chest
+                      reason: 100 cm sits squarely inside the 97–101 cm Medium band for Regular fit.
+                    alternative:
+                      size_label: L
+                      chart_range_text: 102–106 cm chest
+                      reason: Size up to L for looser chest drape (+5 cm).
+                    confidence: high
+                    measurements_used: { chest: 100 }
+                    chart_evidence: []
+                    review_evidence: []
+                    missing_fields: []
+                    tryon_eligible: true
+                    created_at: "2026-12-10T18:00:00Z"
+                between_sizes:
+                  summary: Boundary measurement between M and L
+                  value:
+                    id: rec-between-1
+                    product_id: sample-tee-a
+                    product_title: SAMPLE Tee A — Evergreen Cotton Crew
+                    brand: SAMPLE Heritage Studio
+                    status: recommended
+                    best_size:
+                      size_label: M
+                      chart_range_text: 97–101 cm chest
+                      reason: 101.4 cm sits on the upper boundary of M (97–101 cm).
+                    alternative:
+                      size_label: L
+                      chart_range_text: 102–106 cm chest
+                      reason: Choose L if you want extra ease across the chest and shoulders.
+                    confidence: medium
+                    measurements_used: { chest: 101.4 }
+                    chart_evidence: []
+                    review_evidence: []
+                    missing_fields: []
+                    tryon_eligible: true
+                    created_at: "2026-12-10T18:00:00Z"
+
+  /recommendations/{id}:
+    get:
+      summary: Retrieve an owned recommendation for history or side-by-side comparison
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Recommendation detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecommendationResponse"
+
+  /recommendations/{id}/feedback:
+    put:
+      summary: Record "Did it fit?" outcome for a recommendation (authenticated owner only)
+      security:
+        - CsrfHeader: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FeedbackRequest"
+      responses:
+        "200":
+          description: Updated recommendation with outcome
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecommendationResponse"
+
+  /recommendations/{id}/shares:
+    post:
+      summary: Create an expiring share summary link (excludes photos, names, body measurements)
+      security:
+        - CsrfHeader: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "201":
+          description: Share link created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShareSummaryResponse"
+
+  /shares/{token}:
+    delete:
+      summary: Revoke a share link (authenticated owner only)
+      security:
+        - CsrfHeader: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Revoked
+
+  /public/shares/{token}:
+    get:
+      summary: Read public fit summary (excludes photos, names, body measurements)
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Public summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShareSummaryResponse"
+
+  /tryon/capabilities:
+    get:
+      summary: Inspect current try-on provider mode, consent version, retention, and file limits
+      responses:
+        "200":
+          description: Provider capabilities
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TryOnCapabilitiesResponse"
+
+  /tryon/jobs:
+    post:
+      summary: Start an idempotent try-on preview job (never silently switches live to demo)
+      security:
+        - CsrfHeader: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [recommendation_id]
+              properties:
+                recommendation_id:
+                  type: string
+                consent_version:
+                  type: string
+                fixture_id:
+                  type: string
+                photo:
+                  type: string
+                  format: binary
+      responses:
+        "202":
+          description: Job accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TryOnJobCreateResponse"
+
+  /tryon/jobs/{id}:
+    get:
+      summary: Poll try-on job stage, temporary result URL, or expiry/provider error
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Job status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TryOnJobStatusResponse"
+              examples:
+                private_preview_expiry:
+                  summary: Expired temporary preview
+                  value:
+                    job_id: job-expired-1
+                    state: expired
+                    stage: Auto-deleted after 1 hour retention window
+                    result_url: null
+                    expires_at: "2026-12-10T17:00:00Z"
+                    mode: demo
+                    error: null
+                provider_failure:
+                  summary: Live provider failed cleanly without silent demo fallback
+                  value:
+                    job_id: job-fail-1
+                    state: failed
+                    stage: Try-on provider returned an error
+                    result_url: null
+                    expires_at: null
+                    mode: live
+                    error:
+                      code: TRYON_PROVIDER_UNAVAILABLE
+                      message: Virtual try-on provider timed out. Your size recommendation is unaffected.
+                      field: null
+    delete:
+      summary: Cancel or delete a temporary try-on job and any stored photo immediately
+      security:
+        - CsrfHeader: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Deleted
+
+  /style-feedback:
+    post:
+      summary: Generate optional, non-evaluative garment style suggestions for a ready preview
+      security:
+        - CsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StyleFeedbackRequest"
+      responses:
+        "200":
+          description: Garment style notes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StyleFeedbackResponse"
+
+  /profiles:
+    get:
+      summary: List saved measurement profiles (authenticated account only)
+      responses:
+        "200":
+          description: List of profiles
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ProfileResponse"
+    post:
+      summary: Create a named measurement profile (authenticated account only)
+      security:
+        - CsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProfileCreateRequest"
+      responses:
+        "201":
+          description: Profile created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProfileResponse"
+
+  /profiles/{id}:
+    patch:
+      summary: Update a named measurement profile (owner only)
+      security:
+        - CsrfHeader: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProfileCreateRequest"
+      responses:
+        "200":
+          description: Updated profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProfileResponse"
+    delete:
+      summary: Delete a named measurement profile (owner only)
+      security:
+        - CsrfHeader: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Deleted
+
+  /history:
+    get:
+      summary: List saved recommendations for the authenticated account
+      responses:
+        "200":
+          description: Recommendation history
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/RecommendationResponse"
+
+  /wishlist:
+    get:
+      summary: List saved wishlist products for the authenticated account
+      responses:
+        "200":
+          description: Wishlist items
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ProductSummary"
+
+  /wishlist/{product_id}:
+    put:
+      summary: Save a product to wishlist (authenticated account only)
+      security:
+        - CsrfHeader: []
+      parameters:
+        - name: product_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Saved
+    delete:
+      summary: Remove a product from wishlist (authenticated account only)
+      security:
+        - CsrfHeader: []
+      parameters:
+        - name: product_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Removed
+
+  /privacy/export:
+    get:
+      summary: Export authenticated user data as JSON
+      responses:
+        "200":
+          description: Full account JSON export
+
+  /account:
+    delete:
+      summary: Delete authenticated account (requires recent authentication)
+      security:
+        - CsrfHeader: []
+      responses:
+        "200":
+          description: Account deleted

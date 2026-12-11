@@ -6,6 +6,7 @@ export interface SceneCapabilities {
   use2DFallback: boolean;
   reason: FallbackReason;
   reducedMotion: boolean;
+  maxDpr: number;
 }
 
 interface NavigatorHints extends Navigator {
@@ -39,6 +40,20 @@ export function isLowPowerDevice(): boolean {
   return false;
 }
 
+export function getRecommendedMaxDpr(): number {
+  if (typeof navigator === "undefined") {
+    return 1.5;
+  }
+  const nav = navigator as NavigatorHints;
+  if (
+    (typeof nav.deviceMemory === "number" && nav.deviceMemory <= 4) ||
+    (typeof nav.hardwareConcurrency === "number" && nav.hardwareConcurrency <= 4)
+  ) {
+    return 1.5;
+  }
+  return 2;
+}
+
 export function supportsWebGL(): boolean {
   if (typeof document === "undefined") {
     return false;
@@ -56,17 +71,18 @@ export function supportsWebGL(): boolean {
 }
 
 export function detectSceneCapabilities(): SceneCapabilities {
+  const maxDpr = getRecommendedMaxDpr();
   const reducedMotion = prefersReducedMotion();
   if (reducedMotion) {
-    return { use2DFallback: true, reason: "reduced-motion", reducedMotion: true };
+    return { use2DFallback: true, reason: "reduced-motion", reducedMotion: true, maxDpr };
   }
   if (isLowPowerDevice()) {
-    return { use2DFallback: true, reason: "low-power", reducedMotion: false };
+    return { use2DFallback: true, reason: "low-power", reducedMotion: false, maxDpr };
   }
   if (!supportsWebGL()) {
-    return { use2DFallback: true, reason: "no-webgl", reducedMotion: false };
+    return { use2DFallback: true, reason: "no-webgl", reducedMotion: false, maxDpr };
   }
-  return { use2DFallback: false, reason: null, reducedMotion: false };
+  return { use2DFallback: false, reason: null, reducedMotion: false, maxDpr };
 }
 
 export function useSceneCapabilities(): SceneCapabilities {
