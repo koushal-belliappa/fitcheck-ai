@@ -92,7 +92,9 @@ describe("AppHomePage end-to-end flows", () => {
     await waitFor(() => {
       expect(screen.getByTestId("recommended-size-badge")).toHaveTextContent("M");
     });
-    expect(screen.getByText(/Body chart \(cm, circumference\): M covers/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Body chart \(cm, circumference, normalized 97–101 cm chest\): M covers/)
+    ).toBeInTheDocument();
 
     // Liquid capsule preference switch -> Relaxed
     const relaxedRadio = screen.getByRole("radio", { name: /Relaxed/ });

@@ -15,16 +15,25 @@ ConfidenceLevel = Literal["high", "medium", "low"]
 
 CM_PER_INCH = 2.54
 
-GARMENT_EASE_CM: dict[FitPreference, dict[str, float]] = {
-    "snug": {"chest": 2.0, "shoulder": 1.0, "length": 0.0},
-    "regular": {"chest": 6.0, "shoulder": 2.0, "length": 0.0},
-    "relaxed": {"chest": 11.0, "shoulder": 3.5, "length": 0.0},
+# Explicit target wearing ease (garment circumference minus body circumference in cm)
+# Assumes woven/mid-weight cotton jersey unless stretch overrides are supplied later.
+GARMENT_EASE_RANGE_CM: dict[FitPreference, tuple[float, float]] = {
+    "snug": (1.0, 4.0),
+    "regular": (4.0, 9.0),
+    "relaxed": (9.0, 15.0),
 }
 
-BODY_PREFERENCE_OFFSET_CM: dict[FitPreference, dict[str, float]] = {
-    "snug": {"chest": -1.5, "shoulder": -0.5, "length": 0.0},
-    "regular": {"chest": 0.0, "shoulder": 0.0, "length": 0.0},
-    "relaxed": {"chest": 2.5, "shoulder": 1.0, "length": 0.0},
+GARMENT_TARGET_EASE_CM: dict[FitPreference, dict[str, float]] = {
+    "snug": {"chest": 2.5, "shoulder": 1.0, "sleeve": 0.0, "length": 0.0},
+    "regular": {"chest": 6.5, "shoulder": 2.0, "sleeve": 0.0, "length": 0.0},
+    "relaxed": {"chest": 11.5, "shoulder": 3.5, "sleeve": 0.0, "length": 0.0},
+}
+
+DIM_PRIORITY: dict[str, float] = {
+    "chest": 1.0,
+    "shoulder": 0.45,
+    "sleeve": 0.3,
+    "length": 0.25,
 }
 
 
@@ -35,6 +44,8 @@ class ChartRowSpec:
     chest_max: float | None = None
     shoulder_min: float | None = None
     shoulder_max: float | None = None
+    sleeve_min: float | None = None
+    sleeve_max: float | None = None
     length_min: float | None = None
     length_max: float | None = None
 
@@ -45,6 +56,7 @@ class ReviewNote:
     direction: str  # "runs_small" | "true_to_size" | "runs_large"
     count: int
     snippet: str
+    source: str = "reviews"
 
 
 @dataclass(frozen=True)
@@ -52,11 +64,15 @@ class SizeOption:
     size_label: str
     chart_range_text: str
     reason: str
+    normalized_cm_range: str | None = None
+    in_stock: bool | None = None
 
 
 @dataclass(frozen=True)
 class EvidenceRecord:
-    source_type: Literal["product_chart", "measurement", "review_signal", "brand_memory"]
+    source_type: Literal[
+        "product_chart", "measurement", "review_signal", "brand_memory", "availability"
+    ]
     summary: str
     count: int | None = None
     value: float | None = None
@@ -93,12 +109,12 @@ def _format_num(value: float) -> str:
 
 def required_measurements_for_rows(rows: list[ChartRowSpec]) -> list[str]:
     fields: list[str] = []
-    if any(r.chest_min is not None or r.chest_max is not None for r in rows):
-        fields.append("chest")
-    if any(r.shoulder_min is not None or r.shoulder_max is not None for r in rows):
-        fields.append("shoulder")
-    if any(r.length_min is not None or r.length_max is not None for r in rows):
-        fields.append("length")
+    for dim in ("chest", "shoulder", "sleeve", "length"):
+        if any(
+            getattr(r, f"{dim}_min") is not None or getattr(r, f"{dim}_max") is not None
+            for r in rows
+        ):
+            fields.append(dim)
     return fields or ["chest"]
 
 
@@ -117,7 +133,9 @@ def _row_bounds_cm(
     assert low is not None and high is not None
     if low > high:
         low, high = high, low
-    factor = 2.0 if (basis == "laid_flat" and dim in {"chest", "shoulder"}) else 1.0
+    # Only flat width dimensions (chest on tops) double when source confirms laid_flat.
+    # Sleeve, shoulder seam, and length remain linear measurements.
+    factor = 2.0 if (basis == "laid_flat" and dim == "chest") else 1.0
     return to_cm(low * factor, chart_unit), to_cm(high * factor, chart_unit)
 
 
@@ -144,6 +162,34 @@ def _distance_to_band(target: float, low: float, high: float) -> float:
     return (low - target) if target < low else (target - high)
 
 
+def _deduplicate_reviews(notes: list[ReviewNote]) -> list[ReviewNote]:
+    seen: dict[tuple[str, str, str], ReviewNote] = {}
+    for note in notes:
+        key = (
+            note.area.strip().lower(),
+            note.direction.strip().lower(),
+            note.snippet.strip().lower(),
+        )
+        existing = seen.get(key)
+        if existing is None or note.count > existing.count:
+            seen[key] = note
+    return list(seen.values())
+
+
+def _single_row_match_index(
+    row_entries: list[tuple[int, ChartRowSpec, tuple[float, float]]], val_cm: float
+) -> int:
+    best_idx = 0
+    best_score = (float("inf"), float("inf"))
+    for i, (_, _, (lo, hi)) in enumerate(row_entries):
+        d = _distance_to_band(val_cm, lo, hi)
+        c = abs(val_cm - (lo + hi) / 2.0)
+        if (d, c) < best_score:
+            best_score = (d, c)
+            best_idx = i
+    return best_idx
+
+
 def recommend_size(
     *,
     brand: str,
@@ -156,15 +202,37 @@ def recommend_size(
     preference: FitPreference,
     review_notes: list[ReviewNote] | None = None,
     known_brand_size: str | None = None,
+    stock_by_size: dict[str, bool] | None = None,
 ) -> FitRecommendation:
+    deduped_reviews = _deduplicate_reviews(review_notes or [])
+
     if not rows:
+        fallback_ev: list[EvidenceRecord] = []
+        if known_brand_size:
+            fallback_ev.append(
+                EvidenceRecord(
+                    source_type="brand_memory",
+                    summary=(
+                        f"Directional clue only: you wear {known_brand_size} in {brand}. "
+                        "Confirm a size chart to lock in an accurate recommendation."
+                    ),
+                )
+            )
         return FitRecommendation(
             status="needs_input",
             best_size=None,
             alternative=None,
             confidence="low",
             measurements_used={},
-            next_action="Add or confirm at least one size chart row before calculating.",
+            chart_evidence=fallback_ev,
+            review_evidence=[
+                EvidenceRecord(source_type="review_signal", summary=n.snippet, count=n.count)
+                for n in deduped_reviews
+            ],
+            next_action=(
+                "Upload a chart screenshot or enter size rows "
+                "to receive a definitive recommendation."
+            ),
         )
 
     req_fields = required_measurements_for_rows(rows)
@@ -174,30 +242,46 @@ def recommend_size(
     missing = [f for f in req_fields if f not in provided]
 
     if primary_dim not in provided:
+        brand_ev: list[EvidenceRecord] = []
+        if known_brand_size:
+            brand_ev.append(
+                EvidenceRecord(
+                    source_type="brand_memory",
+                    summary=(
+                        f"Saved size in {brand}: {known_brand_size} "
+                        f"(awaiting {primary_dim} measurement)."
+                    ),
+                )
+            )
         return FitRecommendation(
             status="needs_input",
             best_size=None,
             alternative=None,
             confidence="low",
             measurements_used=provided,
+            chart_evidence=brand_ev,
+            review_evidence=[
+                EvidenceRecord(source_type="review_signal", summary=n.snippet, count=n.count)
+                for n in deduped_reviews
+            ],
             missing_fields=missing or [primary_dim],
             next_action=(
                 f"Enter your {primary_dim} measurement to compare against the {brand} chart."
             ),
         )
 
-    # Compute comparable target values in cm (incorporating garment ease or body fit offset).
-    offsets = (
-        GARMENT_EASE_CM[preference]
-        if chart_kind == "garment"
-        else BODY_PREFERENCE_OFFSET_CM[preference]
-    )
-
-    targets_cm: dict[str, float] = {}
-    for dim, val in provided.items():
-        targets_cm[dim] = to_cm(val, measurement_unit) + offsets.get(dim, 0.0)
+    body_cm = {dim: to_cm(val, measurement_unit) for dim, val in provided.items()}
+    # Body charts compare body dimensions directly (never apply a second garment ease offset).
+    # Garment charts compare against explicit wearing ease ranges.
+    if chart_kind == "garment":
+        targets_cm = {
+            dim: body_cm[dim] + GARMENT_TARGET_EASE_CM[preference].get(dim, 0.0) for dim in body_cm
+        }
+    else:
+        targets_cm = dict(body_cm)
 
     primary_target = targets_cm[primary_dim]
+
     row_entries: list[tuple[int, ChartRowSpec, tuple[float, float]]] = []
     for idx, row in enumerate(rows):
         b = _row_bounds_cm(row, primary_dim, chart_unit, measurement_basis)
@@ -212,14 +296,16 @@ def recommend_size(
             confidence="low",
             measurements_used=provided,
             missing_fields=[primary_dim],
-            next_action="Confirm chart numeric ranges for the primary measurement.",
+            next_action="Confirm numeric chart ranges before running fit matching.",
         )
 
-    # Sort rows ascending by midpoint so monotonicity holds even if input rows are unordered.
-    row_entries.sort(key=lambda item: (item[2][0] + item[2][1]) / 2.0)
+    # Sort copy by midpoint while preserving each row's original `idx` for tie/order provenance.
+    ordered_by_size = sorted(
+        row_entries, key=lambda item: ((item[2][0] + item[2][1]) / 2.0, item[0])
+    )
 
-    min_chart_cm = row_entries[0][2][0]
-    max_chart_cm = row_entries[-1][2][1]
+    min_chart_cm = ordered_by_size[0][2][0]
+    max_chart_cm = ordered_by_size[-1][2][1]
     outside_tolerance_cm = 4.0
 
     if primary_target < min_chart_cm - outside_tolerance_cm:
@@ -235,7 +321,7 @@ def recommend_size(
                 EvidenceRecord(
                     source_type="product_chart",
                     summary=(
-                        f"Smallest listed size {row_entries[0][1].size_label} starts at "
+                        f"Smallest listed size {ordered_by_size[0][1].size_label} starts at "
                         f"{min_disp} {measurement_unit} {primary_dim}."
                     ),
                     value=round(from_cm(min_chart_cm, measurement_unit), 1),
@@ -244,7 +330,7 @@ def recommend_size(
             ],
             next_action=(
                 f"{entered_disp} {measurement_unit} is below the smallest listed size "
-                f"({min_disp} {measurement_unit}). Check youth/petite sizing or verify your unit."
+                f"({min_disp} {measurement_unit}). Check smaller sizing or verify your unit."
             ),
         )
 
@@ -261,7 +347,7 @@ def recommend_size(
                 EvidenceRecord(
                     source_type="product_chart",
                     summary=(
-                        f"Largest listed size {row_entries[-1][1].size_label} ends at "
+                        f"Largest listed size {ordered_by_size[-1][1].size_label} ends at "
                         f"{max_disp} {measurement_unit} {primary_dim}."
                     ),
                     value=round(from_cm(max_chart_cm, measurement_unit), 1),
@@ -274,38 +360,64 @@ def recommend_size(
             ),
         )
 
-    # Score every size deterministically: primary distance, secondary dims distance, center offset.
-    # Review signals only break near-exact ties without overriding the chart range.
+    # Review nudges are bounded (<= 0.35 cm) so reviews can break only near-ties.
+    has_runs_small = any(n.direction == "runs_small" and n.count >= 3 for n in deduped_reviews)
+    has_runs_large = any(n.direction == "runs_large" and n.count >= 3 for n in deduped_reviews)
+    conflicting_reviews = has_runs_small and has_runs_large
+    sparse_reviews = bool(deduped_reviews) and all(n.count < 3 for n in deduped_reviews)
+
     review_nudge = 0.0
-    notes = review_notes or []
-    for note in notes:
-        if note.direction == "runs_small" and note.count >= 3:
-            review_nudge += 0.35
-        elif note.direction == "runs_large" and note.count >= 3:
-            review_nudge -= 0.35
+    if not conflicting_reviews:
+        if has_runs_small:
+            review_nudge = 0.35
+        elif has_runs_large:
+            review_nudge = -0.35
+
+    # On body charts, preference steers only borderline neighbors where adjacent
+    # sizes are plausible (<= 2.0 cm edge) without altering mid-band body fits.
+    pref_nudge_cm = 0.0
+    if chart_kind == "body":
+        if preference == "relaxed":
+            pref_nudge_cm = 2.1
+        elif preference == "snug":
+            pref_nudge_cm = -1.6
+
+    # Determine once whether primary_target sits near enough to an edge/gap to consider preference
+    plausible_count = sum(
+        1 for _, _, (lo, hi) in ordered_by_size if _distance_to_band(primary_target, lo, hi) <= 2.0
+    )
 
     def score_entry(
         entry: tuple[int, ChartRowSpec, tuple[float, float]],
     ) -> tuple[float, float, int]:
         pos, row, (low, high) = entry
-        dist = _distance_to_band(primary_target, low, high)
+        raw_dist = _distance_to_band(primary_target, low, high)
         sec_penalty = 0.0
         for dim in req_fields:
             if dim == primary_dim or dim not in targets_cm:
                 continue
             sb = _row_bounds_cm(row, dim, chart_unit, measurement_basis)
             if sb is not None:
-                sec_penalty += _distance_to_band(targets_cm[dim], sb[0], sb[1]) * 0.4
-        midpoint = (low + high) / 2.0
-        # Slight tie-break toward larger size when runs_small review signal is strong
-        center_diff = abs((primary_target + review_nudge) - midpoint)
+                weight = DIM_PRIORITY.get(dim, 0.25)
+                sec_penalty += _distance_to_band(targets_cm[dim], sb[0], sb[1]) * weight
+
+        use_pref = plausible_count > 1 and pref_nudge_cm != 0.0 and raw_dist <= 2.05
+        effective_target = (
+            primary_target + pref_nudge_cm + review_nudge
+            if use_pref
+            else primary_target + review_nudge
+        )
+        dist = _distance_to_band(effective_target, low, high) if use_pref else raw_dist
+
+        center_diff = abs(effective_target - ((low + high) / 2.0))
         return (round(dist + sec_penalty, 6), round(center_diff, 6), pos)
 
-    ranked = sorted(row_entries, key=score_entry)
+    ranked = sorted(ordered_by_size, key=score_entry)
     best_pos, best_row, best_bounds = ranked[0]
     best_range_text = _format_range(
         best_row, primary_dim, chart_unit, measurement_basis, measurement_unit
     )
+    best_cm_range = _format_range(best_row, primary_dim, chart_unit, measurement_basis, "cm")
 
     entered_disp = _format_num(provided[primary_dim])
     pref_label = preference.capitalize()
@@ -327,10 +439,14 @@ def recommend_size(
             f"{best_range_text} band for a {pref_label} fit."
         )
 
+    best_in_stock = stock_by_size.get(best_row.size_label) if stock_by_size else None
+
     best_opt = SizeOption(
         size_label=best_row.size_label,
         chart_range_text=best_range_text,
         reason=best_reason,
+        normalized_cm_range=best_cm_range,
+        in_stock=best_in_stock,
     )
 
     alt_opt: SizeOption | None = None
@@ -339,27 +455,47 @@ def recommend_size(
         alt_range = _format_range(
             alt_row, primary_dim, chart_unit, measurement_basis, measurement_unit
         )
+        alt_cm_range = _format_range(alt_row, primary_dim, chart_unit, measurement_basis, "cm")
         is_larger = (alt_bounds[0] + alt_bounds[1]) > (best_bounds[0] + best_bounds[1])
         diff_cm = abs(
             ((alt_bounds[0] + alt_bounds[1]) / 2.0) - ((best_bounds[0] + best_bounds[1]) / 2.0)
         )
         diff_disp = _format_num(from_cm(diff_cm, measurement_unit))
         alt_reason = (
-            f"Size up to {alt_row.size_label} for +{diff_disp} {measurement_unit} more chest room."
+            f"Size up to {alt_row.size_label} for +{diff_disp} {measurement_unit} more room."
             if is_larger
             else (
                 f"Size down to {alt_row.size_label} for a closer "
-                f"-{diff_disp} {measurement_unit} trim."
+                f"-{diff_disp} {measurement_unit} cut."
             )
         )
         alt_opt = SizeOption(
             size_label=alt_row.size_label,
             chart_range_text=alt_range,
             reason=alt_reason,
+            normalized_cm_range=alt_cm_range,
+            in_stock=stock_by_size.get(alt_row.size_label) if stock_by_size else None,
         )
 
-    # Confidence calculation
-    if missing or between_sizes:
+    # Check if secondary dimensions point to a different size label than primary
+    disagreements: list[str] = []
+    for dim in req_fields:
+        if dim == primary_dim or dim not in targets_cm:
+            continue
+        sec_entries = []
+        for idx, row, _ in ordered_by_size:
+            sb = _row_bounds_cm(row, dim, chart_unit, measurement_basis)
+            if sb is not None:
+                sec_entries.append((idx, row, sb))
+        if sec_entries:
+            sec_match_row = sec_entries[_single_row_match_index(sec_entries, targets_cm[dim])][1]
+            if sec_match_row.size_label != best_row.size_label:
+                disagreements.append(
+                    f"{dim.capitalize()} leans toward {sec_match_row.size_label}; "
+                    f"chest drove the primary match ({best_row.size_label})."
+                )
+
+    if missing or between_sizes or disagreements:
         confidence: ConfidenceLevel = "medium"
     elif best_dist > 0:
         confidence = "low"
@@ -373,8 +509,8 @@ def recommend_size(
         EvidenceRecord(
             source_type="product_chart",
             summary=(
-                f"{chart_kind.capitalize()} chart "
-                f"({chart_unit}, {measurement_basis.replace('_', ' ')}): "
+                f"{chart_kind.capitalize()} chart ({chart_unit}, "
+                f"{measurement_basis.replace('_', ' ')}, normalized {best_cm_range}): "
                 f"{best_row.size_label} covers {best_range_text}."
             ),
             value=round(from_cm(best_bounds[0], measurement_unit), 1),
@@ -391,34 +527,72 @@ def recommend_size(
         ),
     ]
 
+    if chart_kind == "garment" and primary_dim in body_cm:
+        mid_cm = (best_bounds[0] + best_bounds[1]) / 2.0
+        wearing_ease = round(mid_cm - body_cm[primary_dim], 1)
+        chart_evidence.append(
+            EvidenceRecord(
+                source_type="measurement",
+                summary=(
+                    f"Estimated wearing ease in {best_row.size_label}: "
+                    f"{wearing_ease:+.1f} cm at chest."
+                ),
+                value=wearing_ease,
+                unit="cm",
+            )
+        )
+
+    for note in disagreements:
+        chart_evidence.append(EvidenceRecord(source_type="product_chart", summary=note))
+
+    if best_in_stock is False:
+        chart_evidence.append(
+            EvidenceRecord(
+                source_type="availability",
+                summary=(
+                    f"Best fit {best_row.size_label} is currently listed sold out; "
+                    "size preserved accurately above."
+                ),
+            )
+        )
+
     if known_brand_size:
         clean_known = known_brand_size.strip()
-        if clean_known.upper() == best_row.size_label.upper():
-            chart_evidence.append(
-                EvidenceRecord(
-                    source_type="brand_memory",
-                    summary=f"Matches your saved size ({clean_known}) in {brand}.",
-                )
-            )
-        else:
-            chart_evidence.append(
-                EvidenceRecord(
-                    source_type="brand_memory",
-                    summary=(
+        chart_evidence.append(
+            EvidenceRecord(
+                source_type="brand_memory",
+                summary=(
+                    f"Matches your saved size ({clean_known}) in {brand}."
+                    if clean_known.upper() == best_row.size_label.upper()
+                    else (
                         f"Your saved size in {brand} is {clean_known}, "
-                        f"while this item's chart points to {best_row.size_label}."
-                    ),
-                )
+                        f"while this chart points to {best_row.size_label}."
+                    )
+                ),
             )
+        )
 
     review_evidence = [
-        EvidenceRecord(
-            source_type="review_signal",
-            summary=note.snippet,
-            count=note.count,
-        )
-        for note in notes
+        EvidenceRecord(source_type="review_signal", summary=n.snippet, count=n.count)
+        for n in deduped_reviews
     ]
+    if conflicting_reviews:
+        review_evidence.append(
+            EvidenceRecord(
+                source_type="review_signal",
+                summary=(
+                    "Shopper reviews disagree (both small and large notes); "
+                    "kept chart interval unchanged."
+                ),
+            )
+        )
+    elif sparse_reviews:
+        review_evidence.append(
+            EvidenceRecord(
+                source_type="review_signal",
+                summary="Review volume is sparse (<3 reports per note); shown for context only.",
+            )
+        )
 
     next_action = (
         f"Enter {', '.join(missing)} too for higher confidence."

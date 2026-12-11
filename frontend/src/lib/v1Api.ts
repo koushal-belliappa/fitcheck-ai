@@ -320,9 +320,11 @@ function computeMockRecommendation(
 
   const easeCm =
     chart.chart_kind === "garment"
-      ? { snug: 4, regular: 8, relaxed: 13 }[input.preference]
-      : { snug: -1.5, regular: 0, relaxed: 2.5 }[input.preference];
+      ? { snug: 2.5, regular: 6.5, relaxed: 11.5 }[input.preference]
+      : 0;
   const targetCm = toCm(chestVal, input.unit) + easeCm;
+  const prefNudge =
+    chart.chart_kind === "body" ? { snug: -1.6, regular: 0, relaxed: 2.1 }[input.preference] : 0;
 
   const minChart = rowsInCm[0]?.low ?? 0;
   const maxChart = rowsInCm[rowsInCm.length - 1]?.high ?? 0;
@@ -347,12 +349,17 @@ function computeMockRecommendation(
   }
 
   const dist = (x: number, lo: number, hi: number) => (x < lo ? lo - x : x > hi ? x - hi : 0);
+  const plausibleCount = rowsInCm.filter((r) => dist(targetCm, r.low, r.high) <= 2.0).length;
   const ranked = [...rowsInCm].sort((a, b) => {
-    const da = dist(targetCm, a.low, a.high);
-    const db = dist(targetCm, b.low, b.high);
+    const rawA = dist(targetCm, a.low, a.high);
+    const rawB = dist(targetCm, b.low, b.high);
+    const useA = plausibleCount > 1 && prefNudge !== 0 && rawA <= 2.05;
+    const useB = plausibleCount > 1 && prefNudge !== 0 && rawB <= 2.05;
+    const da = useA ? dist(targetCm + prefNudge, a.low, a.high) : rawA;
+    const db = useB ? dist(targetCm + prefNudge, b.low, b.high) : rawB;
     if (da !== db) return da - db;
-    const ca = Math.abs(targetCm - (a.low + a.high) / 2);
-    const cb = Math.abs(targetCm - (b.low + b.high) / 2);
+    const ca = Math.abs((useA ? targetCm + prefNudge : targetCm) - (a.low + a.high) / 2);
+    const cb = Math.abs((useB ? targetCm + prefNudge : targetCm) - (b.low + b.high) / 2);
     return ca - cb;
   });
 
@@ -361,6 +368,10 @@ function computeMockRecommendation(
   const bestDist = dist(targetCm, best.low, best.high);
   const edgeGap = Math.min(Math.abs(targetCm - best.low), Math.abs(targetCm - best.high));
   const betweenSizes = bestDist > 0 || (alt !== null && edgeGap <= 1.0);
+  const cmRangeStr = (entry: { low: number; high: number }) =>
+    entry.low === entry.high
+      ? `${fmtNum(entry.low)} cm chest`
+      : `${fmtNum(entry.low)}–${fmtNum(entry.high)} cm chest`;
   const rangeStr = (entry: { low: number; high: number }) =>
     `${fmtNum(fromCm(entry.low, input.unit))}–${fmtNum(fromCm(entry.high, input.unit))} ${input.unit} chest`;
 
@@ -368,7 +379,7 @@ function computeMockRecommendation(
   const chartEvidence: EvidenceItem[] = [
     {
       source_type: "product_chart",
-      summary: `${chart.chart_kind === "garment" ? "Garment" : "Body"} chart (${chart.unit}, ${chart.measurement_basis.replace("_", " ")}): ${best.row.size_label} covers ${rangeStr(best)}.`,
+      summary: `${chart.chart_kind === "garment" ? "Garment" : "Body"} chart (${chart.unit}, ${chart.measurement_basis.replace("_", " ")}, normalized ${cmRangeStr(best)}): ${best.row.size_label} covers ${rangeStr(best)}.`,
       count: null,
       value: Number(fromCm(best.low, input.unit).toFixed(1)),
       unit: input.unit,

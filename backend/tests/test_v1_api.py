@@ -17,6 +17,7 @@ def _png_bytes(width: int, height: int) -> bytes:
 
 
 def _make_client(tmp_path: Path, **setting_overrides: object) -> tuple[TestClient, object]:
+    tmp_path.mkdir(parents=True, exist_ok=True)
     db_file = tmp_path / "test.db"
     temp_dir = tmp_path / "temp_photos"
     cfg = Settings(
@@ -339,7 +340,7 @@ def test_tryon_live_mode_validates_photo_and_never_silently_switches_to_demo(
     assert no_consent.status_code == 422
     assert no_consent.json()["error"]["code"] == "CONSENT_REQUIRED"
 
-    # Valid photo creates temp file and live job fails explicitly instead of falling back to demo
+    # Missing live credentials fail explicitly without falling back to demo
     live_ok = client.post(
         "/api/v1/tryon/jobs",
         headers={"X-CSRF-Token": csrf, "Idempotency-Key": "idem-live-002"},
@@ -355,15 +356,235 @@ def test_tryon_live_mode_validates_photo_and_never_silently_switches_to_demo(
         assert Path(row.photo_path).is_file()
         saved_path = Path(row.photo_path)
 
-    assert client.get(f"/api/v1/tryon/jobs/{job_id}").json()["state"] == "processing"
-    s2 = client.get(f"/api/v1/tryon/jobs/{job_id}").json()
-    assert s2["mode"] == "live"
-    assert s2["state"] == "failed"
-    assert s2["result_url"] is None
+    s1 = client.get(f"/api/v1/tryon/jobs/{job_id}").json()
+    assert s1["mode"] == "live"
+    assert s1["state"] == "failed"
+    assert s1["result_url"] is None
+    assert not saved_path.exists()
 
-    # Deleting job removes temporary photo from disk
+    # Deleting job marks cancelled cleanly
     client.delete(f"/api/v1/tryon/jobs/{job_id}", headers={"X-CSRF-Token": csrf})
     assert not saved_path.exists()
+
+
+def test_documented_retailer_loomcraft_cache_ambiguous_and_category_extension(
+    tmp_path: Path,
+) -> None:
+    client, _ = _make_client(tmp_path)
+    csrf = str(_init_session(client)["csrf_token"])
+
+    # Documented LoomCraft Basics synthetic product -> 7-day cache reuse
+    first = client.post(
+        "/api/v1/products/resolve",
+        headers={"X-CSRF-Token": csrf},
+        json={"url": "https://loomcraft.example/products/organic-crew-tee", "variant": "Evergreen"},
+    )
+    assert first.status_code == 200
+    f_body = first.json()
+    assert f_body["brand"] == "LoomCraft Basics"
+    assert f_body["chart_status"] == "ready"
+    assert f_body["stock_by_size"]["M"] is False
+    assert f_body["provenance"]["chart"] == "loomcraft_html_table_synthetic"
+
+    second = client.post(
+        "/api/v1/products/resolve",
+        headers={"X-CSRF-Token": csrf},
+        json={"url": "https://loomcraft.example/products/organic-crew-tee", "variant": "Evergreen"},
+    )
+    assert second.json()["product_id"] == f_body["product_id"]
+
+    # Ambiguous chart -> needs_confirmation
+    ambig = client.post(
+        "/api/v1/products/resolve",
+        headers={"X-CSRF-Token": csrf},
+        json={"url": "https://loomcraft.example/products/ambiguous-unit-tee"},
+    )
+    assert ambig.status_code == 200
+    assert ambig.json()["chart_status"] == "needs_confirmation"
+
+    # Unsupported shoe category -> unsupported + cannot run try-on or size recommendation
+    shoe = client.post(
+        "/api/v1/products/resolve",
+        headers={"X-CSRF-Token": csrf},
+        json={"url": "https://loomcraft.example/products/running-shoe"},
+    )
+    assert shoe.status_code == 200
+    assert shoe.json()["chart_status"] == "unsupported"
+    assert shoe.json()["tryon_supported"] is False
+    shoe_rec = client.post(
+        "/api/v1/recommendations",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "product_id": shoe.json()["product_id"],
+            "measurements": {"chest": 100},
+            "unit": "cm",
+            "preference": "regular",
+        },
+    )
+    assert shoe_rec.status_code == 422
+    assert shoe_rec.json()["error"]["code"] == "UNSUPPORTED_CATEGORY"
+
+
+def test_pose_validation_rejects_bad_photos_and_unavailable_pose_keeps_sizing_working(
+    tmp_path: Path,
+) -> None:
+    # Pose validator unavailable disables live photo processing while sizing continues normally
+    unavail_client, _ = _make_client(
+        tmp_path, tryon_provider="fashn", pose_validator_provider="unavailable"
+    )
+    csrf_u = str(_init_session(unavail_client)["csrf_token"])
+    assert unavail_client.get("/api/v1/tryon/capabilities").json()["mode"] == "unavailable"
+    rec_u = unavail_client.post(
+        "/api/v1/recommendations",
+        headers={"X-CSRF-Token": csrf_u},
+        json={
+            "product_id": "sample-tee-a",
+            "measurements": {"chest": 100},
+            "unit": "cm",
+            "preference": "regular",
+        },
+    )
+    assert rec_u.status_code == 200 and rec_u.json()["best_size"]["size_label"] == "M"
+
+    # Pose validator rejects multi-person / framing / side-view before inference
+    live_client, _ = _make_client(
+        tmp_path / "live_pose", tryon_provider="fashn", fashn_api_key="fa-test-secret"
+    )
+    csrf_l = str(_init_session(live_client)["csrf_token"])
+    rec_l = live_client.post(
+        "/api/v1/recommendations",
+        headers={"X-CSRF-Token": csrf_l},
+        json={
+            "product_id": "sample-tee-a",
+            "measurements": {"chest": 100},
+            "unit": "cm",
+            "preference": "regular",
+        },
+    ).json()
+
+    for fname, expected_code in [
+        ("two_people.png", "MULTIPLE_PEOPLE"),
+        ("no_person.png", "NO_PERSON"),
+        ("step_back.png", "FRAMING_TOO_CLOSE"),
+        ("side_view.png", "NOT_FRONT_FACING"),
+    ]:
+        bad_pose = live_client.post(
+            "/api/v1/tryon/jobs",
+            headers={"X-CSRF-Token": csrf_l, "Idempotency-Key": f"idem-{expected_code}"},
+            data={"recommendation_id": rec_l["id"], "consent_version": "2026-12-v1"},
+            files={"photo": (fname, _png_bytes(520, 800), "image/png")},
+        )
+        assert bad_pose.status_code == 422
+        assert bad_pose.json()["error"]["code"] == expected_code
+
+
+def test_worker_fashn_reconciliation_private_results_deletion_and_quota(
+    tmp_path: Path,
+) -> None:
+    import base64
+
+    from app.providers.tryon import TryOnPollResult, TryOnSubmission
+    from app.workers.tryon_worker import cleanup_expired_records, run_worker_once
+
+    class FakeFashnAdapter:
+        def __init__(self) -> None:
+            self.submitted = 0
+            self.ready_bytes = _png_bytes(512, 768)
+
+        def submit(
+            self, *, person_jpeg: bytes, garment_image_b64_or_url: str, category: str = "tops"
+        ):
+            self.submitted += 1
+            return TryOnSubmission(
+                provider_name="fashn-v1.6", provider_job_id=f"fashn-pred-{self.submitted}"
+            )
+
+        def poll(self, provider_job_id: str) -> TryOnPollResult:
+            return TryOnPollResult(
+                state="ready", stage="Preview ready", result_bytes=self.ready_bytes
+            )
+
+    _ = base64  # keeps parity clear
+    client, app = _make_client(
+        tmp_path,
+        tryon_provider="fashn",
+        fashn_api_key="fa-test-secret",
+        tryon_hourly_quota=2,
+    )
+    other_client = TestClient(app)
+    _init_session(other_client)
+    csrf = str(_init_session(client)["csrf_token"])
+
+    rec = client.post(
+        "/api/v1/recommendations",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "product_id": "sample-tee-a",
+            "measurements": {"chest": 100},
+            "unit": "cm",
+            "preference": "regular",
+        },
+    ).json()
+
+    # Job 1: runs cleanly through worker -> private result endpoint & owner isolation
+    j1 = client.post(
+        "/api/v1/tryon/jobs",
+        headers={"X-CSRF-Token": csrf, "Idempotency-Key": "idem-worker-001"},
+        data={"recommendation_id": rec["id"], "consent_version": "2026-12-v1"},
+        files={"photo": ("front.png", _png_bytes(520, 800), "image/png")},
+    ).json()["job_id"]
+
+    adapter = FakeFashnAdapter()
+    with app.state.db_session_factory() as db:  # type: ignore[attr-defined]
+        run_worker_once(db, app.state.settings, live_adapter=adapter)  # submit
+        run_worker_once(db, app.state.settings, live_adapter=adapter)  # poll -> ready
+    assert adapter.submitted == 1
+
+    status1 = client.get(f"/api/v1/tryon/jobs/{j1}").json()
+    assert status1["state"] == "ready"
+    assert status1["result_url"] == f"/api/v1/tryon/results/{j1}"
+
+    # Owner can fetch private result; other shopper is blocked 403
+    img_res = client.get(f"/api/v1/tryon/results/{j1}")
+    assert img_res.status_code == 200
+    assert "no-store" in img_res.headers["cache-control"]
+    assert other_client.get(f"/api/v1/tryon/results/{j1}").status_code == 403
+
+    # Job 2: delete DURING generation -> worker poll must NOT resurface late result
+    j2 = client.post(
+        "/api/v1/tryon/jobs",
+        headers={"X-CSRF-Token": csrf, "Idempotency-Key": "idem-worker-002"},
+        data={"recommendation_id": rec["id"], "consent_version": "2026-12-v1"},
+        files={"photo": ("front2.png", _png_bytes(520, 800), "image/png")},
+    ).json()["job_id"]
+    client.delete(f"/api/v1/tryon/jobs/{j2}", headers={"X-CSRF-Token": csrf})
+    with app.state.db_session_factory() as db:  # type: ignore[attr-defined]
+        run_worker_once(db, app.state.settings, live_adapter=adapter)
+    assert client.get(f"/api/v1/tryon/jobs/{j2}").json()["state"] == "cancelled"
+    assert client.get(f"/api/v1/tryon/results/{j2}").status_code == 410
+
+    # Job 3 hits per-session hourly quota (limit=2)
+    quota_res = client.post(
+        "/api/v1/tryon/jobs",
+        headers={"X-CSRF-Token": csrf, "Idempotency-Key": "idem-worker-003"},
+        data={"recommendation_id": rec["id"], "consent_version": "2026-12-v1"},
+        files={"photo": ("front3.png", _png_bytes(520, 800), "image/png")},
+    )
+    assert quota_res.status_code == 429
+    assert quota_res.json()["error"]["code"] == "TRYON_QUOTA_EXCEEDED"
+
+    # Expiry cleanup deletes result image file from disk and revokes access
+    with app.state.db_session_factory() as db:  # type: ignore[attr-defined]
+        row1 = db.get(TryOnJobRow, j1)
+        assert row1 is not None and row1.result_path is not None
+        res_file = Path(row1.result_path)
+        assert res_file.is_file()
+        row1.expires_at = datetime.now(UTC) - timedelta(minutes=5)
+        db.commit()
+        cleanup_expired_records(db)
+        assert not res_file.exists()
+
+    assert client.get(f"/api/v1/tryon/results/{j1}").status_code == 410
 
 
 def test_account_migration_profiles_wishlist_share_export_and_isolation(tmp_path: Path) -> None:

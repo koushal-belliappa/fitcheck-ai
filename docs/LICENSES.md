@@ -1,11 +1,10 @@
 # Model & Dependency Licenses
 
-This document tracks external models and adapters used by FitCheck AI, especially virtual try-on and OCR/vision providers.
+This document tracks external models, image/pose validators, and try-on adapters used by FitCheck AI.
 
-| Component / Model | Provider Adapter | License | Commercial Use Allowed? | Notes |
+| Component / Model | Provider Adapter | License | Commercial Use Allowed? | Retention & Terms Notes |
 | --- | --- | --- | --- | --- |
-| Offline Mock Try-On | `MockTryOnProvider` | Project MIT / Internal | Yes | Phase 0/4 offline stub; no external model weights |
-| Open-source VTON stub (IDM-VTON / CatVTON / OOTDiffusion) | Planned (Phase 4/5) | Mixed — **check per model** | **Flagged: many VTON weights are non-commercial (CC BY-NC / research-only)** | Must verify weights license before any commercial deployment |
-| Hosted Try-On API | Planned (Phase 5) | Commercial API Terms | Yes (per provider plan) | Must verify zero-training retention terms before enabling |
-
-*(Phase 0 baseline; updated in Phases 4 and 5 when try-on adapters are implemented.)*
+| Offline Sample Fixture | `MockTryOnProvider` (`TRYON_PROVIDER=mock`) | Project MIT / Internal | Yes | Offline sample before/after SVG pairs; never accepts personal photos |
+| **FASHN AI Virtual Try-On v1.6** (`tryon-v1.6`) | `FashnTryOnAdapter` (`TRYON_PROVIDER=fashn`) | Commercial API Terms | Yes (per active plan key) | App sends base64 person image (`return_base64=true`); FASHN wipes temporary base64 inputs on completion (max 1 day) and clears base64 outputs within 60 minutes, with no model training |
+| MediaPipe Pose | Optional (`POSE_VALIDATOR_PROVIDER=mediapipe`) | Apache-2.0 | Yes | Local pose detection; disabled gracefully if wheel not installed |
+| Open-source VTON weights (IDM-VTON / CatVTON / OOTDiffusion) | Not bundled | Mixed (**CC BY-NC / research-only on several weights**) | **Flagged: check per weight license** | Kept outside repo to avoid accidental non-commercial distribution |

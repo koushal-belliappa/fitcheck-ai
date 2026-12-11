@@ -2,112 +2,158 @@
 
 > Same chest. Different tag.
 
-FitCheck AI recommends the best garment size for an online shopping link using deterministic size-chart math, review signals, and optional brand size memory — plus an optional virtual preview on a shopper's photo or sample silhouette.
+FitCheck AI recommends which clothing size to buy from an online shopping link — and why — using deterministic chart math, shopper review signals, and optional brand size memory. An explicitly optional second workflow validates an upper-body portrait and generates a visual preview. Sizing works independently of image generation, log-in, and paid APIs.
 
 ---
 
 ## Architecture & Contracts
 
-- **Shared OpenAPI contract & fixtures**: [`/contracts/openapi.yaml`](contracts/openapi.yaml) and [`/contracts/fixtures/`](contracts/fixtures/) (`samples.json`, `recommendations.json`, `tryon.json`, `intake.json`).
-- **Backend (`/backend`)**: FastAPI + Pydantic v2 + SQLAlchemy 2.0 (`SQLite` in development) serving `/api/v1/*`, deterministic pure fit engine in `backend/app/domain/fit_engine/engine.py` (zero web/DB/LLM imports), Pillow image validation + EXIF stripping, SSRF URL blocking, scrypt password hashing, HMAC-signed HTTP-only session cookies, and CSRF token checks.
-- **Frontend (`/frontend`)**: React + Vite + TypeScript + Tailwind CSS (Fitting Table tokens `#F5F1E8`, `#123D32`, `#EABC49`, `#18211E` + charcoal dark mode, self-hosted `Barlow Condensed` & `DM Sans` fonts, `<Logo>` brand marks), React Three Fiber lazy 3D scenes (`FittingTableScene3D`, `TShirtScene3D`) with 2D SVG fallbacks, and Motion for React UI transitions.
+- **Shared OpenAPI 3.1 contract & fixtures**: [`contracts/openapi.yaml`](contracts/openapi.yaml) and [`contracts/fixtures/`](contracts/fixtures/) (`samples.json`, `recommendations.json`, `tryon.json`, `intake.json`).
+- **Backend (`/backend`)**: Python, FastAPI, Pydantic v2, SQLAlchemy 2.0, Alembic (SQLite in dev, PostgreSQL compatible), pure deterministic `fit_engine` (`backend/app/domain/fit_engine/engine.py`), category boundaries (`backend/app/domain/categories/`), typed adapters (`retailer.py`, `extractors.py`, `pose.py`, `tryon.py`), durable try-on worker (`backend/app/workers/tryon_worker.py`), and scrypt + httpOnly cookie + CSRF authentication.
+- **Frontend (`/frontend`)**: React + Vite + TypeScript + Tailwind CSS (`#F5F1E8`, `#123D32`, `#EABC49`, `#18211E`, dark charcoal theme, self-hosted `Barlow Condensed` + `DM Sans` fonts, lazy R3F 3D scenes with 2D SVG fallbacks) communicating with `/api/v1` via [`v1Api.ts`](frontend/src/lib/v1Api.ts).
 
 ---
 
-## Dual-Mode Client (`VITE_API_MODE`)
+## Windows PowerShell Quickstart
 
-Choose how the frontend talks to `/api/v1` via `.env` (see [`.env.example`](.env.example)):
+Open `d:\SizeSage` in **VS Code** using **PowerShell**:
 
-| Mode | Behavior | Use Case |
-| --- | --- | --- |
-| `VITE_API_MODE=live` *(default)* | Sends requests to FastAPI `/api/v1` with session cookies & `X-CSRF-Token`. Server errors render visibly; never silently falls back to mock data. | Combined server (`python scripts/start.py`) or split dev (`python scripts/dev.py`) |
-| `VITE_API_MODE=mock` | Uses the in-memory fixture client seeded directly from `/contracts/fixtures/*.json`, supporting `Sample Tee A/B`, OCR screenshot draft flow, delayed preview stages, expiry, and failure states. | Offline frontend development & standalone preview without Python |
-
----
-
-## Windows VS Code Setup & Commands
-
-Open `d:\SizeSage` in VS Code and use a **PowerShell** terminal:
-
-### 1. First-Time Install
+### 1. Create Virtual Environment, Migrate DB & Seed Fixtures
 
 ```powershell
-# Backend dependencies
-cd backend
-python -m pip install -e ".[dev]"
+cd d:\SizeSage\backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
 
-# Frontend dependencies & Playwright browser
-cd ..\frontend
+# Apply SQLite schema migration (PostgreSQL uses same migration via DATABASE_URL)
+python -m alembic upgrade head
+
+# Seed Sample Tee A, Sample Tee B, and synthetic LoomCraft Basics fixture
+cd ..
+python scripts\seed.py
+```
+
+### 2. Run in Demo Mode (Zero External Keys Required)
+
+Copy `.env.example` to `.env` (all providers default to offline/demo `mock`), then start the API, optional worker, and Vite dev server (or single-port combined mode):
+
+**Terminal 1 — FastAPI API (`http://127.0.0.1:8000`):**
+```powershell
+cd d:\SizeSage\backend
+.\.venv\Scripts\Activate.ps1
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+**Terminal 2 — Durable Try-On & Expiry Cleanup Worker:**
+```powershell
+cd d:\SizeSage\backend
+.\.venv\Scripts\Activate.ps1
+python -m app.workers.tryon_worker
+```
+
+**Terminal 3 — React / Vite Frontend (`http://localhost:5173`, proxying `/api` to `:8000`):**
+```powershell
+cd d:\SizeSage\frontend
 npm install
-npx playwright install chromium
-```
-
-### 2. Combined Single-Port Mode (Recommended Live Stack)
-
-Builds `frontend/dist` and serves both the SPA and FastAPI `/api/v1` API from **`http://127.0.0.1:8000`**:
-
-```powershell
-python scripts/start.py --build
-```
-
-### 3. Split Dev Mode (Hot Reload)
-
-Runs Vite HMR (`http://localhost:5173`, proxying `/api` -> `:8000`) alongside FastAPI (`http://127.0.0.1:8000`):
-
-```powershell
-python scripts/dev.py
-```
-
-### 4. Standalone Offline Mock Mode (`VITE_API_MODE=mock`)
-
-```powershell
-cd frontend
-$env:VITE_API_MODE="mock"
 npm run dev
 ```
 
----
+*(Alternatively, run both frontend + backend together on port `8000` with `python scripts\start.py --build`, or offline frontend fixture mode without Python using `$env:VITE_API_MODE="mock"; npm run dev`.)*
 
-## Which Flows Use Fixtures vs Live Adapters
-
-- **Two Sample Tees (`Sample Tee A`, `Sample Tee B`)**: Seeded sample brands (`Sample Heritage Studio` and `Sample Workwear Co.`) with fixed chest charts (`100 cm` maps to `M` on Tee A and `S` on Tee B) and sample review notes, labelled `SAMPLE` in both `live` and `mock` modes.
-- **Retailer link intake (`POST /api/v1/products/resolve`) & Chart OCR scan (`POST /api/v1/products/{id}/chart/scan`)**: Public URL links that are not recognized samples cleanly return `needs_chart` so shoppers can upload a chart screenshot (validated via Pillow in `live` mode, returning an editable draft requiring unit/basis/chart-kind confirmation) or enter rows manually.
-- **Virtual Try-On (`TRYON_PROVIDER`)**:
-  - Defaults to `TRYON_PROVIDER=mock`, which reports `mode: "demo"` and serves labelled sample before/after pairs (`/brand/sample-before.svg`, `/brand/sample-after-tee.svg`) along with delayed, expired, and failure scenario toggles.
-  - Setting `TRYON_PROVIDER` to a non-mock provider enables `mode: "live"` requiring versioned user consent and `>= 512x768` EXIF-stripped image upload, and explicitly surfaces `TRYON_PROVIDER_UNAVAILABLE` if the upstream adapter is unconfigured rather than silently switching to `demo`.
-
----
-
-## Verification & Test Commands
+### 3. Health Check
 
 ```powershell
-# Backend lint, formatting, fit-engine property tests, and /api/v1 suite
-cd backend
-python -m ruff check app tests
-python -m ruff format --check app tests
+Invoke-RestMethod http://127.0.0.1:8000/api/health
+```
+
+### 4. Live Mode Configuration (FASHN v1.6 + Allowlisted HTTPS Retailer)
+
+Set environment variables in `.env` on the server (keys never leave the backend):
+
+```env
+PAGE_FETCHER_PROVIDER=http
+ALLOWED_RETAILER_HOSTS=partner-shop.example
+TRYON_PROVIDER=fashn
+FASHN_API_KEY=fa-your-server-key
+POSE_VALIDATOR_PROVIDER=heuristic
+DATABASE_URL=postgresql+psycopg2://user:pass@localhost:5432/fitcheck
+```
+
+If `TRYON_PROVIDER=fashn` and `FASHN_API_KEY` is omitted or unreachable, live preview fails explicitly with `TRYON_PROVIDER_UNAVAILABLE` without switching silently to `demo`.
+
+---
+
+## Sample 100 cm Proof Request & Response
+
+With `Sample Tee A` (`S 92–96`, `M 97–101`, `L 102–106 cm`) and `Sample Tee B` (`XS 92–96`, `S 97–101`, `M 102–106 cm`) seeded:
+
+**Request:**
+```json
+POST /api/v1/recommendations
+{
+  "product_id": "sample-tee-a",
+  "measurements": { "chest": 100 },
+  "unit": "cm",
+  "preference": "regular"
+}
+```
+
+**Response (`sample-tee-a` -> `M`, while `sample-tee-b` returns `S` for the exact same `97–101 cm` chest band):**
+```json
+{
+  "product_id": "sample-tee-a",
+  "brand": "Sample Heritage Studio",
+  "status": "recommended",
+  "best_size": {
+    "size_label": "M",
+    "chart_range_text": "97–101 cm chest",
+    "reason": "100 cm sits cleanly inside Sample Heritage Studio's 97–101 cm chest range for a Regular fit.",
+    "normalized_cm_range": "97–101 cm chest"
+  },
+  "alternative": {
+    "size_label": "L",
+    "chart_range_text": "102–106 cm chest",
+    "reason": "Size up to L for +5 cm more room."
+  },
+  "confidence": "high"
+}
+```
+
+---
+
+## Which Flows Use Fixtures vs External Credentials
+
+| Flow | Offline / Default Behavior | External Integration (When Configured) |
+| --- | --- | --- |
+| Sample Catalog (`Sample Tee A / B`) | Seeded synthetic tees (`SAMPLE` badge) | N/A (fixed reference demo) |
+| Retailer Product Intake | **LoomCraft Basics** synthetic adapter + manual/screenshot fallback (`needs_chart`) | Allowlisted HTTPS JSON/HTML fetch (`PAGE_FETCHER_PROVIDER=http`) — live public store tests require network & allowlist |
+| Try-On Generation | Demo SVG fixture preview (`TRYON_PROVIDER=mock`) | **FASHN AI Try-On v1.6** (`TRYON_PROVIDER=fashn`, requires `FASHN_API_KEY`) |
+| Evaluation (`scripts/eval.py`) | Compares `chart_only` vs `full` engine on **12 synthetic labelled fixtures** (distinct from real-world accuracy) | Expandable cleanly via DB feedback outcomes |
+
+---
+
+## Verification Commands
+
+```powershell
+# Backend Alembic migration + seed + synthetic eval + lint + pytest
+cd d:\SizeSage\backend
+python -m alembic upgrade head
+python ..\scripts\seed.py
+python ..\scripts\eval.py
+python -m ruff check app tests ..\scripts\seed.py ..\scripts\eval.py
+python -m ruff format --check app tests ..\scripts\seed.py ..\scripts\eval.py
 python -m pytest -v
 
-# Frontend lint, format check, typecheck, unit tests, production build & budgets
-cd ..\frontend
+# Frontend lint, Prettier check, TypeScript, Vitest, build & bundle budgets
+cd d:\SizeSage\frontend
 npm run lint
-npx prettier --check "src/**/*.{ts,tsx,css}" "e2e/**/*.ts"
+npm run format:check
 npm run typecheck
 npm run test
 npm run build
 node ..\scripts\check_budgets.mjs
 
-# End-to-end Playwright + axe WCAG 2.2 AA (offline mock preview server)
-$env:VITE_API_MODE="mock"
-npm run build
+# End-to-End Playwright + axe WCAG 2.2 AA
 npm run test:e2e
-
-# End-to-end Playwright + axe against running live FastAPI on port 8000
-Remove-Item Env:VITE_API_MODE -ErrorAction SilentlyContinue
-npm run build
-# Start `python scripts/start.py` in another terminal first, then:
-$env:PW_BASE_URL="http://127.0.0.1:8000"
-npx playwright test
-
-# Mobile Lighthouse performance & accessibility audit
-npm run test:lighthouse
 ```

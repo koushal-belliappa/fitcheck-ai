@@ -25,10 +25,9 @@ const SAMPLE_TEES: Record<"sample-tee-a" | "sample-tee-b", SampleChartTee> = {
       "Sample reviews (14 notes): shoulders feel slightly fitted (note only; chart range unchanged).",
     imageUrl: "/brand/sample-tee-a.svg",
     rows: [
-      { label: "S", chest: "91–96 cm" },
+      { label: "S", chest: "92–96 cm" },
       { label: "M", chest: "97–101 cm", highlight: true },
       { label: "L", chest: "102–106 cm" },
-      { label: "XL", chest: "107–112 cm" },
     ],
   },
   "sample-tee-b": {
@@ -41,10 +40,9 @@ const SAMPLE_TEES: Record<"sample-tee-a" | "sample-tee-b", SampleChartTee> = {
     reviewNote: "Sample reviews (19 notes): generous boxy body, true to chart.",
     imageUrl: "/brand/sample-tee-b.svg",
     rows: [
-      { label: "XS", chest: "91–96 cm" },
+      { label: "XS", chest: "92–96 cm" },
       { label: "S", chest: "97–101 cm", highlight: true },
       { label: "M", chest: "102–106 cm" },
-      { label: "L", chest: "107–112 cm" },
     ],
   },
 };

@@ -19,10 +19,12 @@ from app.models.v1_models import (  # noqa: F401 - ensure tables are registered
     RecommendationRow,
     SessionRow,
     ShareLinkRow,
+    TelemetryCounterRow,
     TryOnJobRow,
     UserRow,
     WishlistItemRow,
 )
+from app.workers.tryon_worker import cleanup_expired_records
 
 
 def _mount_frontend_spa(app: FastAPI, dist_dir: Path) -> None:
@@ -79,6 +81,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     session_factory = build_session_factory(engine)
     with session_factory() as db:
         seed_sample_products(db)
+        cleanup_expired_records(db)
 
     app = FastAPI(
         title=cfg.app_name,

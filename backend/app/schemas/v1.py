@@ -28,6 +28,8 @@ class ChartRowSchema(BaseModel):
     chest_max: float | None = Field(default=None, ge=20, le=220)
     shoulder_min: float | None = Field(default=None, ge=15, le=90)
     shoulder_max: float | None = Field(default=None, ge=15, le=90)
+    sleeve_min: float | None = Field(default=None, ge=10, le=120)
+    sleeve_max: float | None = Field(default=None, ge=10, le=120)
     length_min: float | None = Field(default=None, ge=20, le=160)
     length_max: float | None = Field(default=None, ge=20, le=160)
 
@@ -45,12 +47,17 @@ class ProductSummary(BaseModel):
     title: str
     brand: str
     variant: str
+    category: str = "tshirt"
     image_url: str | None
     chart_status: Literal["ready", "needs_chart", "needs_confirmation", "unsupported"]
-    required_measurements: list[Literal["chest", "shoulder", "length"]]
+    required_measurements: list[Literal["chest", "shoulder", "sleeve", "length"]]
     source_kind: Literal["sample", "retailer_import", "manual", "screenshot_ocr"]
     tryon_supported: bool
     is_sample: bool = False
+    chart_version: int = 1
+    observed_at: datetime | None = None
+    provenance: dict[str, str] | None = None
+    stock_by_size: dict[str, bool] | None = None
     chart_preview: ChartPreviewSchema | None = None
 
 
@@ -62,7 +69,7 @@ class ResolveProductRequest(BaseModel):
 class ManualProductRequest(BaseModel):
     title: str = Field(min_length=2, max_length=200)
     brand: str = Field(min_length=1, max_length=100)
-    category: Literal["tshirt", "top", "shirt"] = "tshirt"
+    category: Literal["tshirt", "top", "shirt", "shoes", "trousers"] = "tshirt"
     variant: str | None = Field(default=None, max_length=120)
 
 
@@ -96,10 +103,14 @@ class SizeOptionDetail(BaseModel):
     size_label: str
     chart_range_text: str
     reason: str
+    normalized_cm_range: str | None = None
+    in_stock: bool | None = None
 
 
 class EvidenceItem(BaseModel):
-    source_type: Literal["product_chart", "measurement", "review_signal", "brand_memory"]
+    source_type: Literal[
+        "product_chart", "measurement", "review_signal", "brand_memory", "availability"
+    ]
     summary: str
     count: int | None = None
     value: float | None = None
@@ -112,6 +123,7 @@ class RecommendationResponse(BaseModel):
     product_title: str
     brand: str
     is_sample: bool = False
+    chart_version: int = 1
     status: Literal["recommended", "needs_input", "outside_chart"]
     best_size: SizeOptionDetail | None
     alternative: SizeOptionDetail | None
@@ -141,6 +153,7 @@ class TryOnCapabilitiesResponse(BaseModel):
     provider_name: str
     consent_version: str
     retention_summary: str
+    provider_retention: str | None = None
     accepted_file_limits: AcceptedFileLimits
 
 

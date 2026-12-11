@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin
@@ -50,6 +50,7 @@ class ProductRow(Base, TimestampMixin):
     owner_user_id: Mapped[str | None] = mapped_column(
         String(64), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=True
     )
+    canonical_key: Mapped[str | None] = mapped_column(String(256), index=True, nullable=True)
     url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     brand: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -60,7 +61,12 @@ class ProductRow(Base, TimestampMixin):
     source_kind: Mapped[str] = mapped_column(String(32), default="manual", nullable=False)
     tryon_supported: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_sample: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    chart_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     chart_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    stock_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    provenance_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cached_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class RecommendationRow(Base, TimestampMixin):
@@ -75,6 +81,8 @@ class RecommendationRow(Base, TimestampMixin):
         String(64), ForeignKey("products.id", ondelete="CASCADE"), nullable=False
     )
     profile_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    chart_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    chart_snapshot_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     payload_json: Mapped[str] = mapped_column(Text, nullable=False)
     feedback_outcome: Mapped[str | None] = mapped_column(String(32), nullable=True)
     feedback_area: Mapped[str | None] = mapped_column(String(32), nullable=True)
@@ -109,6 +117,9 @@ class ShareLinkRow(Base, TimestampMixin):
 
 class TryOnJobRow(Base, TimestampMixin):
     __tablename__ = "tryon_jobs"
+    __table_args__ = (
+        UniqueConstraint("owner_session_id", "idempotency_key", name="uq_tryon_owner_idempotency"),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     owner_session_id: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
@@ -118,12 +129,26 @@ class TryOnJobRow(Base, TimestampMixin):
     idempotency_key: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
     recommendation_id: Mapped[str] = mapped_column(String(64), nullable=False)
     mode: Mapped[str] = mapped_column(String(16), nullable=False)
-    state: Mapped[str] = mapped_column(String(24), nullable=False)
+    provider_name: Mapped[str] = mapped_column(String(64), default="mock", nullable=False)
+    provider_job_id: Mapped[str | None] = mapped_column(String(128), index=True, nullable=True)
+    state: Mapped[str] = mapped_column(String(24), index=True, nullable=False)
     stage: Mapped[str] = mapped_column(String(120), nullable=False)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     fixture_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     photo_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    result_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
     original_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
     result_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
     error_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     poll_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class TelemetryCounterRow(Base):
+    """Aggregate-only anonymized counters (never stores user IDs, photos, or measurements)."""
+
+    __tablename__ = "telemetry_counters"
+
+    metric_key: Mapped[str] = mapped_column(String(96), primary_key=True)
+    count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

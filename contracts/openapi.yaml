@@ -99,8 +99,16 @@ components:
           maximum: 80
         shoulder_max:
           type: [number, "null"]
-          minimum: 25
-          maximum: 80
+          minimum: 15
+          maximum: 90
+        sleeve_min:
+          type: [number, "null"]
+          minimum: 10
+          maximum: 120
+        sleeve_max:
+          type: [number, "null"]
+          minimum: 10
+          maximum: 120
         length_min:
           type: [number, "null"]
           minimum: 35
@@ -140,7 +148,9 @@ components:
           type: array
           items:
             type: string
-            enum: [chest, shoulder, length]
+            enum: [chest, shoulder, sleeve, length]
+        category:
+          type: string
         source_kind:
           type: string
           enum: [sample, retailer_import, manual, screenshot_ocr]
@@ -148,6 +158,19 @@ components:
           type: boolean
         is_sample:
           type: boolean
+        chart_version:
+          type: integer
+        observed_at:
+          type: [string, "null"]
+          format: date-time
+        provenance:
+          type: [object, "null"]
+          additionalProperties:
+            type: string
+        stock_by_size:
+          type: [object, "null"]
+          additionalProperties:
+            type: boolean
         chart_preview:
           type: [object, "null"]
           properties:
@@ -280,6 +303,10 @@ components:
           type: string
         reason:
           type: string
+        normalized_cm_range:
+          type: [string, "null"]
+        in_stock:
+          type: [boolean, "null"]
 
     EvidenceItem:
       type: object
@@ -287,7 +314,7 @@ components:
       properties:
         source_type:
           type: string
-          enum: [product_chart, measurement, review_signal, brand_memory]
+          enum: [product_chart, measurement, review_signal, brand_memory, availability]
         summary:
           type: string
         count:
@@ -1017,6 +1044,28 @@ paths:
       responses:
         "200":
           description: Deleted
+
+  /tryon/results/{id}:
+    get:
+      summary: Fetch private generated try-on image (session or authenticated owner only; no-store cache)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Private JPEG preview image
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        "403":
+          description: Owned by another shopper
+        "410":
+          description: Expired or deleted preview
 
   /style-feedback:
     post:

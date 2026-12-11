@@ -90,6 +90,52 @@
     "feedback_area": null,
     "created_at": "2026-12-10T18:00:00Z"
   },
+  "sample_b_happy_path": {
+    "id": "rec-sample-b-100",
+    "product_id": "sample-tee-b",
+    "product_title": "Sample Tee B — Boxy Heavyweight Tee",
+    "brand": "Sample Workwear Co.",
+    "is_sample": true,
+    "status": "recommended",
+    "best_size": {
+      "size_label": "S",
+      "chart_range_text": "97–101 cm chest",
+      "reason": "100 cm sits squarely inside Sample Workwear Co.'s 97–101 cm Small range for a Regular fit."
+    },
+    "alternative": {
+      "size_label": "M",
+      "chart_range_text": "102–106 cm chest",
+      "reason": "Size up to M for extra room across the chest."
+    },
+    "confidence": "high",
+    "measurements_used": { "chest": 100 },
+    "unit": "cm",
+    "preference": "regular",
+    "chart_evidence": [
+      {
+        "source_type": "product_chart",
+        "summary": "Body chart (cm, circumference, normalized 97–101 cm chest): S covers 97–101 cm chest.",
+        "count": null,
+        "value": 97,
+        "unit": "cm"
+      }
+    ],
+    "review_evidence": [
+      {
+        "source_type": "review_signal",
+        "summary": "Sample reviews: relaxed boxy cut, true to chart.",
+        "count": 19,
+        "value": null,
+        "unit": null
+      }
+    ],
+    "missing_fields": [],
+    "next_action": null,
+    "tryon_eligible": true,
+    "feedback_outcome": null,
+    "feedback_area": null,
+    "created_at": "2026-12-10T18:00:00Z"
+  },
   "outside_chart": {
     "id": "rec-outside-130",
     "product_id": "sample-tee-a",
@@ -106,15 +152,15 @@
     "chart_evidence": [
       {
         "source_type": "product_chart",
-        "summary": "Highest listed size XL ends at 112 cm chest.",
+        "summary": "Largest listed size L ends at 106 cm chest.",
         "count": null,
-        "value": 112,
+        "value": 106,
         "unit": "cm"
       }
     ],
     "review_evidence": [],
     "missing_fields": [],
-    "next_action": "130 cm exceeds the largest listed size (112 cm). Check the brand's extended sizing or edit your measurement.",
+    "next_action": "130 cm exceeds the largest listed size (106 cm). Check extended sizing or verify your unit.",
     "tryon_eligible": false,
     "feedback_outcome": null,
     "feedback_area": null,

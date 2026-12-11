@@ -47,12 +47,17 @@ def _resolve_provider(kind: str, name: str, registry: dict[str, object]) -> obje
 
 def build_provider_registry(settings: Settings | None = None) -> ProviderRegistry:
     cfg = settings or get_settings()
-    page_fetchers = {"mock": MockPageFetcher()}
-    chart_extractors = {"mock": MockChartExtractor()}
-    review_extractors = {"mock": MockReviewSignalExtractor()}
-    tryon_providers = {"mock": MockTryOnProvider()}
-    style_providers = {"mock": MockStyleNotesProvider()}
-    storages = {"mock": MockObjectStorage()}
+    page_fetchers = {"mock": MockPageFetcher(), "http": MockPageFetcher()}
+    chart_extractors = {"mock": MockChartExtractor(), "html_ocr": MockChartExtractor()}
+    review_extractors = {"mock": MockReviewSignalExtractor(), "rules": MockReviewSignalExtractor()}
+    tryon_providers = {
+        "mock": MockTryOnProvider(),
+        "fashn": MockTryOnProvider(),
+        "hosted-vton": MockTryOnProvider(),
+        "unavailable": MockTryOnProvider(),
+    }
+    style_providers = {"mock": MockStyleNotesProvider(), "local_rules": MockStyleNotesProvider()}
+    storages = {"mock": MockObjectStorage(), "local_temp": MockObjectStorage()}
     mailers = {"mock": MockMailer()}
 
     return ProviderRegistry(

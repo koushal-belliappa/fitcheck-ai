@@ -22,7 +22,9 @@ test.describe("FitCheck Full Shopper & Account Workspace Flow", () => {
     // Calculate -> Size M with itemized evidence
     await page.getByRole("button", { name: "Calculate my size" }).click();
     await expect(page.getByTestId("recommended-size-badge")).toHaveText("M");
-    await expect(page.getByText(/Body chart \(cm, circumference\): M covers/)).toBeVisible();
+    await expect(
+      page.getByText(/Body chart \(cm, circumference, normalized 97–101 cm chest\): M covers/)
+    ).toBeVisible();
 
     // Open Try-On Studio and use sample demo preview
     await page.getByRole("button", { name: /See it on me/ }).click();

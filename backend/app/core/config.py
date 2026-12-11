@@ -29,6 +29,16 @@ def _env_bool(name: str, default: bool) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        return int(raw.strip())
+    except ValueError:
+        return default
+
+
 class Settings(BaseModel):
     app_env: str = "development"
     app_name: str = "FitCheck AI"
@@ -41,20 +51,31 @@ class Settings(BaseModel):
     ]
     session_secret: str = "dev-only-change-before-production"
     cookie_secure: bool = False
+    guest_session_ttl_hours: int = 24
+    account_session_ttl_days: int = 14
     serve_frontend: bool = True
     frontend_dist_dir: str = ""
     database_url: str = "sqlite:///./fitcheck_dev.db"
     job_queue_backend: str = "in_process"
     redis_url: str = "redis://localhost:6379/0"
 
+    # Providers & External Retailer Allowlist
     page_fetcher_provider: str = "mock"
     chart_extractor_provider: str = "mock"
     review_signal_provider: str = "mock"
     tryon_provider: str = "mock"
+    pose_validator_provider: str = "heuristic"  # heuristic | mediapipe | unavailable
     style_notes_provider: str = "mock"
     object_storage_provider: str = "mock"
     mailer_provider: str = "mock"
+
+    # Server-only secrets and host allowlists (never exposed to browser)
+    allowed_retailer_hosts: list[str] = ["loomcraft.example", "www.loomcraft.example"]
+    fashn_api_key: str = ""
+    fashn_base_url: str = "https://api.fashn.ai/v1"
     temp_storage_dir: str = "./tmp/fitcheck_temp"
+    tryon_hourly_quota: int = 8
+    tryon_retention_seconds: int = 3600
 
     feature_google_signin: bool = False
     feature_magic_link: bool = False
@@ -65,6 +86,10 @@ class Settings(BaseModel):
         _load_dotenv_if_present()
         origins_raw = os.environ.get("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
         origins = [item.strip() for item in origins_raw.split(",") if item.strip()]
+        hosts_raw = os.environ.get(
+            "ALLOWED_RETAILER_HOSTS", "loomcraft.example,www.loomcraft.example"
+        )
+        allowed_hosts = [item.strip().lower() for item in hosts_raw.split(",") if item.strip()]
         return cls(
             app_env=os.environ.get("APP_ENV", "development"),
             app_name=os.environ.get("APP_NAME", "FitCheck AI"),
@@ -72,6 +97,8 @@ class Settings(BaseModel):
             cors_origins=origins,
             session_secret=os.environ.get("SESSION_SECRET", "dev-only-change-before-production"),
             cookie_secure=_env_bool("COOKIE_SECURE", False),
+            guest_session_ttl_hours=max(1, _env_int("GUEST_SESSION_TTL_HOURS", 24)),
+            account_session_ttl_days=max(1, _env_int("ACCOUNT_SESSION_TTL_DAYS", 14)),
             serve_frontend=_env_bool("SERVE_FRONTEND", True),
             frontend_dist_dir=os.environ.get("FRONTEND_DIST_DIR", "").strip(),
             database_url=os.environ.get("DATABASE_URL", "sqlite:///./fitcheck_dev.db"),
@@ -81,10 +108,16 @@ class Settings(BaseModel):
             chart_extractor_provider=os.environ.get("CHART_EXTRACTOR_PROVIDER", "mock"),
             review_signal_provider=os.environ.get("REVIEW_SIGNAL_PROVIDER", "mock"),
             tryon_provider=os.environ.get("TRYON_PROVIDER", "mock"),
+            pose_validator_provider=os.environ.get("POSE_VALIDATOR_PROVIDER", "heuristic"),
             style_notes_provider=os.environ.get("STYLE_NOTES_PROVIDER", "mock"),
             object_storage_provider=os.environ.get("OBJECT_STORAGE_PROVIDER", "mock"),
             mailer_provider=os.environ.get("MAILER_PROVIDER", "mock"),
+            allowed_retailer_hosts=allowed_hosts,
+            fashn_api_key=os.environ.get("FASHN_API_KEY", "").strip(),
+            fashn_base_url=os.environ.get("FASHN_BASE_URL", "https://api.fashn.ai/v1").rstrip("/"),
             temp_storage_dir=os.environ.get("TEMP_STORAGE_DIR", "./tmp/fitcheck_temp"),
+            tryon_hourly_quota=max(1, _env_int("TRYON_HOURLY_QUOTA", 8)),
+            tryon_retention_seconds=min(3600, max(60, _env_int("TRYON_RETENTION_SECONDS", 3600))),
             feature_google_signin=_env_bool("FEATURE_GOOGLE_SIGNIN", False),
             feature_magic_link=_env_bool("FEATURE_MAGIC_LINK", False),
             feature_tryon_enabled=_env_bool("FEATURE_TRYON_ENABLED", True),

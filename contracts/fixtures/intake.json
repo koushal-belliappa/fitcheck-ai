@@ -19,12 +19,45 @@
     "measurement_basis": "laid_flat",
     "confidence": 0.78,
     "rows": [
-      { "size_label": "S", "chest_min": 48, "chest_max": 50 },
-      { "size_label": "M", "chest_min": 51, "chest_max": 53 },
-      { "size_label": "L", "chest_min": 54, "chest_max": 56 }
+      { "size_label": "S", "chest_min": 49, "chest_max": 51 },
+      { "size_label": "M", "chest_min": 52, "chest_max": 54 },
+      { "size_label": "L", "chest_min": 55, "chest_max": 57 }
     ],
     "warnings": [
-      "Confirm whether these numbers represent laid-flat half-chest width (48-56 cm) or full circumference, and verify body vs garment chart."
+      "Confirm whether these numbers represent laid-flat half-chest width (54 cm flat = 108 cm circumference) or full circumference, and verify body vs garment chart."
+    ]
+  },
+  "ambiguous_chart_product": {
+    "product_id": "prod-ambiguous-chart",
+    "title": "Synthetic Ambiguous Chart Tee (Needs Confirmation)",
+    "brand": "LoomCraft Basics (Synthetic)",
+    "variant": "Navy",
+    "image_url": null,
+    "chart_status": "needs_confirmation",
+    "required_measurements": ["chest"],
+    "source_kind": "retailer_import",
+    "tryon_supported": true,
+    "is_sample": true,
+    "chart_preview": {
+      "chart_kind": "garment",
+      "unit": "cm",
+      "measurement_basis": "laid_flat",
+      "source": "synthetic_adapter",
+      "rows": [
+        { "size_label": "XS/S", "chest_min": 50, "chest_max": 52 },
+        { "size_label": "M/L", "chest_min": 54, "chest_max": 56 }
+      ]
+    }
+  },
+  "flat_width_reference_chart": {
+    "chart_kind": "garment",
+    "unit": "cm",
+    "measurement_basis": "laid_flat",
+    "source": "synthetic_fixture",
+    "rows": [
+      { "size_label": "1", "chest_min": 50, "chest_max": 50, "sleeve_min": 21, "sleeve_max": 21 },
+      { "size_label": "2", "chest_min": 54, "chest_max": 54, "sleeve_min": 22, "sleeve_max": 22 },
+      { "size_label": "3", "chest_min": 58, "chest_max": 58, "sleeve_min": 23, "sleeve_max": 23 }
     ]
   }
 }

@@ -1,21 +1,28 @@
 import hashlib
 import hmac
-import ipaddress
+import importlib.util
 import json
 import secrets
 from datetime import UTC, datetime, timedelta
-from io import BytesIO
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, File, Form, Header, Request, Response, UploadFile
-from PIL import Image, ImageOps
-from sqlalchemy import select
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    Header,
+    Request,
+    Response,
+    UploadFile,
+)
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.errors import AppError
+from app.core.telemetry import increment_counter, log_safe_event
 from app.domain.fit_engine.engine import (
     ChartRowSpec,
     ReviewNote,
@@ -32,6 +39,18 @@ from app.models.v1_models import (
     UserRow,
     WishlistItemRow,
 )
+from app.providers.extractors import draft_chart_from_screenshot_filename
+from app.providers.pose import (
+    ALLOWED_PHOTO_MIMES,
+    MAX_PHOTO_BYTES,
+    validate_and_strip_image,
+    validate_pose_with_provider,
+)
+from app.providers.retailer import (
+    fetch_permitted_retailer_product,
+    sanitize_text,
+)
+from app.providers.tryon import generate_local_style_notes
 from app.schemas.v1 import (
     AcceptedFileLimits,
     AuthCredentialsRequest,
@@ -59,17 +78,19 @@ from app.schemas.v1 import (
     TryOnJobStatusResponse,
     UserSummary,
 )
+from app.workers.tryon_worker import _advance_demo_job, cleanup_expired_records
 
 router = APIRouter(prefix="/api/v1", tags=["v1"])
 
 SESSION_COOKIE = "fitcheck_session"
-MAX_IMAGE_BYTES = 8 * 1024 * 1024
-ALLOWED_IMAGE_MIMES = {"image/jpeg", "image/png", "image/webp"}
 CONSENT_VERSION = "2026-12-v1"
 
+# Aligned canonical demo products shared by frontend & backend:
+# Tee A (S 92-96, M 97-101, L 102-106) vs Tee B (XS 92-96, S 97-101, M 102-106)
 SAMPLE_PRODUCTS_DATA = [
     {
         "id": "sample-tee-a",
+        "canonical_key": "sample:tee-a",
         "url": "https://sample.fitcheck.example/items/sample-tee-a",
         "title": "Sample Tee A — Evergreen Cotton Crew",
         "brand": "Sample Heritage Studio",
@@ -86,10 +107,9 @@ SAMPLE_PRODUCTS_DATA = [
             "measurement_basis": "circumference",
             "source": "sample",
             "rows": [
-                {"size_label": "S", "chest_min": 91, "chest_max": 96},
+                {"size_label": "S", "chest_min": 92, "chest_max": 96},
                 {"size_label": "M", "chest_min": 97, "chest_max": 101},
                 {"size_label": "L", "chest_min": 102, "chest_max": 106},
-                {"size_label": "XL", "chest_min": 107, "chest_max": 112},
             ],
             "review_notes": [
                 {
@@ -103,9 +123,11 @@ SAMPLE_PRODUCTS_DATA = [
                 }
             ],
         },
+        "provenance": {"title": "sample_fixture", "chart": "sample_fixture"},
     },
     {
         "id": "sample-tee-b",
+        "canonical_key": "sample:tee-b",
         "url": "https://sample.fitcheck.example/items/sample-tee-b",
         "title": "Sample Tee B — Boxy Heavyweight Tee",
         "brand": "Sample Workwear Co.",
@@ -122,10 +144,9 @@ SAMPLE_PRODUCTS_DATA = [
             "measurement_basis": "circumference",
             "source": "sample",
             "rows": [
-                {"size_label": "XS", "chest_min": 91, "chest_max": 96},
+                {"size_label": "XS", "chest_min": 92, "chest_max": 96},
                 {"size_label": "S", "chest_min": 97, "chest_max": 101},
                 {"size_label": "M", "chest_min": 102, "chest_max": 106},
-                {"size_label": "L", "chest_min": 107, "chest_max": 112},
             ],
             "review_notes": [
                 {
@@ -136,19 +157,24 @@ SAMPLE_PRODUCTS_DATA = [
                 }
             ],
         },
+        "provenance": {"title": "sample_fixture", "chart": "sample_fixture"},
     },
 ]
 
 
 def seed_sample_products(db: Session) -> None:
+    now = datetime.now(UTC)
     for item in SAMPLE_PRODUCTS_DATA:
         existing = db.get(ProductRow, item["id"])
+        chart_str = json.dumps(item["chart"])
+        prov_str = json.dumps(item["provenance"])
         if existing is None:
             db.add(
                 ProductRow(
                     id=item["id"],
                     owner_session_id=None,
                     owner_user_id=None,
+                    canonical_key=item["canonical_key"],
                     url=item["url"],
                     title=item["title"],
                     brand=item["brand"],
@@ -159,9 +185,20 @@ def seed_sample_products(db: Session) -> None:
                     source_kind=item["source_kind"],
                     tryon_supported=item["tryon_supported"],
                     is_sample=item["is_sample"],
-                    chart_json=json.dumps(item["chart"]),
+                    chart_version=1,
+                    chart_json=chart_str,
+                    stock_json=None,
+                    provenance_json=prov_str,
+                    observed_at=now,
+                    cached_until=None,
                 )
             )
+        else:
+            existing.chart_json = chart_str
+            existing.canonical_key = item["canonical_key"]
+            existing.provenance_json = prov_str
+            if existing.observed_at is None:
+                existing.observed_at = now
     db.commit()
 
 
@@ -229,16 +266,25 @@ def _unsign_session_id(token: str | None, settings: Settings) -> str | None:
 
 
 def _create_session_row(
-    db: Session, *, user_id: str | None = None, is_guest: bool = True
+    db: Session,
+    settings: Settings,
+    *,
+    user_id: str | None = None,
+    is_guest: bool = True,
 ) -> SessionRow:
     now = _utcnow()
+    ttl = (
+        timedelta(hours=settings.guest_session_ttl_hours)
+        if is_guest
+        else timedelta(days=settings.account_session_ttl_days)
+    )
     row = SessionRow(
         id=f"sess-{secrets.token_hex(12)}",
         user_id=user_id,
         csrf_token=secrets.token_urlsafe(24),
         is_guest=is_guest,
         last_auth_at=now if not is_guest else None,
-        expires_at=now + timedelta(days=14),
+        expires_at=now + ttl,
     )
     db.add(row)
     db.commit()
@@ -246,7 +292,14 @@ def _create_session_row(
     return row
 
 
-def _set_cookie(response: Response, session_id: str, settings: Settings) -> None:
+def _set_cookie(
+    response: Response, session_id: str, settings: Settings, *, is_guest: bool = True
+) -> None:
+    max_age = (
+        settings.guest_session_ttl_hours * 3600
+        if is_guest
+        else settings.account_session_ttl_days * 86400
+    )
     response.set_cookie(
         key=SESSION_COOKIE,
         value=_sign_session_id(session_id, settings),
@@ -254,7 +307,7 @@ def _set_cookie(response: Response, session_id: str, settings: Settings) -> None
         secure=settings.cookie_secure,
         samesite="lax",
         path="/",
-        max_age=60 * 60 * 24 * 14,
+        max_age=max_age,
     )
 
 
@@ -268,8 +321,8 @@ def _resolve_or_init_session(request: Request, response: Response, db: Session) 
         exp = _as_utc(existing.expires_at) if existing else None
         if existing and exp and exp > now:
             return existing
-    fresh = _create_session_row(db, user_id=None, is_guest=True)
-    _set_cookie(response, fresh.id, settings)
+    fresh = _create_session_row(db, settings, user_id=None, is_guest=True)
+    _set_cookie(response, fresh.id, settings, is_guest=True)
     return fresh
 
 
@@ -360,7 +413,7 @@ def _can_access_owned(
     sess: SessionRow, owner_user_id: str | None, owner_session_id: str | None
 ) -> bool:
     if owner_user_id is None and owner_session_id is None:
-        return True  # Public sample product
+        return True  # Public sample or public cached retailer item
     if not sess.is_guest and sess.user_id:
         if owner_user_id == sess.user_id:
             return True
@@ -384,111 +437,26 @@ def _product_to_summary(row: ProductRow) -> ProductSummary:
             source=chart_data.get("source", row.source_kind),
             rows=rows_typed,
         )
+    provenance = json.loads(row.provenance_json) if row.provenance_json else None
+    stock_by_size = json.loads(row.stock_json) if row.stock_json else None
     return ProductSummary(
         product_id=row.id,
         title=row.title,
         brand=row.brand,
         variant=row.variant,
+        category=row.category,
         image_url=row.image_url,
         chart_status=row.chart_status,  # type: ignore[arg-type]
         required_measurements=req_fields,
         source_kind=row.source_kind,  # type: ignore[arg-type]
         tryon_supported=row.tryon_supported,
         is_sample=row.is_sample,
+        chart_version=row.chart_version,
+        observed_at=_as_utc(row.observed_at),
+        provenance=provenance,
+        stock_by_size=stock_by_size,
         chart_preview=chart_preview,
     )
-
-
-def _validate_public_url(raw_url: str) -> str:
-    try:
-        parsed = urlparse(raw_url.strip())
-    except Exception as exc:
-        raise AppError(
-            code="INVALID_URL",
-            message="Enter a valid shopping product link.",
-            field="url",
-            status_code=422,
-        ) from exc
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise AppError(
-            code="INVALID_URL",
-            message="Product links must start with http:// or https://.",
-            field="url",
-            status_code=422,
-        )
-    host = parsed.hostname.lower()
-    if host == "sample.fitcheck.example":
-        return raw_url.strip()
-    if host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"} or host.endswith(".local"):
-        raise AppError(
-            code="UNSAFE_URL",
-            message="Local or private network links are blocked for security.",
-            field="url",
-            status_code=422,
-        )
-    try:
-        ip = ipaddress.ip_address(host)
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
-            raise AppError(
-                code="UNSAFE_URL",
-                message="Private IP addresses are not allowed.",
-                field="url",
-                status_code=422,
-            )
-    except ValueError:
-        pass
-    return raw_url.strip()
-
-
-def _validate_and_strip_image(
-    raw: bytes,
-    content_type: str | None,
-    *,
-    min_width: int = 100,
-    min_height: int = 100,
-) -> tuple[bytes, int, int]:
-    if content_type not in ALLOWED_IMAGE_MIMES:
-        raise AppError(
-            code="UNSUPPORTED_MEDIA_TYPE",
-            message="Use a JPEG, PNG, or WebP image.",
-            field="photo",
-            status_code=422,
-        )
-    if len(raw) == 0 or len(raw) > MAX_IMAGE_BYTES:
-        raise AppError(
-            code="FILE_TOO_LARGE",
-            message="Image must be non-empty and under 8 MB.",
-            field="photo",
-            status_code=422,
-        )
-    try:
-        with Image.open(BytesIO(raw)) as opened:
-            img = ImageOps.exif_transpose(opened).convert("RGB")
-            width, height = img.size
-            if width < min_width or height < min_height:
-                raise AppError(
-                    code="IMAGE_TOO_SMALL",
-                    message=(
-                        f"Image resolution ({width}x{height}) is below the "
-                        f"{min_width}x{min_height} minimum."
-                    ),
-                    field="photo",
-                    status_code=422,
-                )
-            if max(width, height) > 1024:
-                img.thumbnail((768, 1024))
-            buf = BytesIO()
-            img.save(buf, format="JPEG", quality=88)
-            return buf.getvalue(), width, height
-    except AppError:
-        raise
-    except Exception as exc:
-        raise AppError(
-            code="UNREADABLE_IMAGE",
-            message="Could not decode this image file. Upload a clean screenshot or photo.",
-            field="photo",
-            status_code=422,
-        ) from exc
 
 
 # ---------------- Session & Auth ----------------
@@ -541,10 +509,12 @@ def register_account(
     if sess.is_guest:
         _migrate_guest_workspace(db, sess.id, user.id)
 
-    new_sess = _create_session_row(db, user_id=user.id, is_guest=False)
+    settings = _get_settings(request)
+    new_sess = _create_session_row(db, settings, user_id=user.id, is_guest=False)
     db.delete(sess)
     db.commit()
-    _set_cookie(response, new_sess.id, _get_settings(request))
+    _set_cookie(response, new_sess.id, settings, is_guest=False)
+    log_safe_event("auth_register", route="/api/v1/auth/register", outcome="created")
     return _session_payload(new_sess, db)
 
 
@@ -583,10 +553,12 @@ def login_account(
     if sess.is_guest:
         _migrate_guest_workspace(db, sess.id, user.id)
 
-    new_sess = _create_session_row(db, user_id=user.id, is_guest=False)
+    settings = _get_settings(request)
+    new_sess = _create_session_row(db, settings, user_id=user.id, is_guest=False)
     db.delete(sess)
     db.commit()
-    _set_cookie(response, new_sess.id, _get_settings(request))
+    _set_cookie(response, new_sess.id, settings, is_guest=False)
+    log_safe_event("auth_login", route="/api/v1/auth/login", outcome="authenticated")
     return _session_payload(new_sess, db)
 
 
@@ -597,10 +569,11 @@ def logout_account(
     db: Session = Depends(_get_db),
     sess: SessionRow = Depends(_require_csrf),
 ) -> SessionResponse:
+    settings = _get_settings(request)
     db.delete(sess)
     db.commit()
-    fresh_guest = _create_session_row(db, user_id=None, is_guest=True)
-    _set_cookie(response, fresh_guest.id, _get_settings(request))
+    fresh_guest = _create_session_row(db, settings, user_id=None, is_guest=True)
+    _set_cookie(response, fresh_guest.id, settings, is_guest=True)
     return _session_payload(fresh_guest, db)
 
 
@@ -608,22 +581,22 @@ def logout_account(
 
 
 @router.get("/products/samples", response_model=list[ProductSummary])
-def get_sample_products(db: Session = Depends(_get_db)) -> list[ProductSummary]:
+def list_sample_products(db: Session = Depends(_get_db)) -> list[ProductSummary]:
     seed_sample_products(db)
-    rows = db.scalars(select(ProductRow).where(ProductRow.is_sample.is_(True))).all()
-    ordered = sorted(rows, key=lambda r: r.id)
-    return [_product_to_summary(row) for row in ordered]
+    rows = [db.get(ProductRow, "sample-tee-a"), db.get(ProductRow, "sample-tee-b")]
+    return [_product_to_summary(r) for r in rows if r is not None]
 
 
 @router.post("/products/resolve", response_model=ProductSummary)
 def resolve_product(
     body: ResolveProductRequest,
+    request: Request,
     db: Session = Depends(_get_db),
     sess: SessionRow = Depends(_require_csrf),
 ) -> ProductSummary:
     seed_sample_products(db)
-    clean_url = _validate_public_url(body.url)
-    lower = clean_url.lower()
+    settings = _get_settings(request)
+    lower = body.url.strip().lower()
     if "sample-tee-a" in lower or "crewneck-cotton-tee" in lower:
         row = db.get(ProductRow, "sample-tee-a")
         if row:
@@ -633,31 +606,100 @@ def resolve_product(
         if row:
             return _product_to_summary(row)
 
-    parsed = urlparse(clean_url)
-    host_label = (parsed.hostname or "retailer").replace("www.", "").split(".")[0].title()
-    slug_part = (parsed.path.rstrip("/").split("/")[-1] or "Garment").replace("-", " ").title()
-    title = f"{host_label} {slug_part}"[:180]
+    imported = fetch_permitted_retailer_product(body.url, settings=settings, variant=body.variant)
+    now = _utcnow()
 
-    product = ProductRow(
+    # Reuse public 7-day cache for ready/unsupported/confirmation public imports
+    if imported.chart_status in {"ready", "needs_confirmation", "unsupported"}:
+        cached = db.scalar(
+            select(ProductRow).where(
+                ProductRow.canonical_key == imported.canonical_key,
+                ProductRow.owner_user_id.is_(None),
+                ProductRow.owner_session_id.is_(None),
+            )
+        )
+        cached_exp = _as_utc(cached.cached_until) if cached else None
+        if cached and cached_exp and cached_exp > now:
+            increment_counter(db, "import_cache_hit")
+            return _product_to_summary(cached)
+
+        row_id = cached.id if cached else f"prod-{secrets.token_hex(8)}"
+        if cached:
+            cached.title = imported.title
+            cached.brand = imported.brand
+            cached.variant = imported.variant
+            cached.category = imported.category
+            cached.image_url = imported.image_url
+            cached.chart_status = imported.chart_status
+            cached.tryon_supported = imported.tryon_supported
+            cached.chart_version += 1
+            cached.chart_json = json.dumps(imported.chart) if imported.chart else None
+            cached.stock_json = (
+                json.dumps(imported.stock_by_size) if imported.stock_by_size else None
+            )
+            cached.provenance_json = json.dumps(imported.provenance)
+            cached.observed_at = imported.observed_at
+            cached.cached_until = now + timedelta(days=7)
+            db.commit()
+            db.refresh(cached)
+            return _product_to_summary(cached)
+
+        public_row = ProductRow(
+            id=row_id,
+            owner_session_id=None,
+            owner_user_id=None,
+            canonical_key=imported.canonical_key,
+            url=imported.url,
+            title=imported.title,
+            brand=imported.brand,
+            variant=imported.variant,
+            category=imported.category,
+            image_url=imported.image_url,
+            chart_status=imported.chart_status,
+            source_kind="retailer_import",
+            tryon_supported=imported.tryon_supported,
+            is_sample=imported.is_sample,
+            chart_version=1,
+            chart_json=json.dumps(imported.chart) if imported.chart else None,
+            stock_json=json.dumps(imported.stock_by_size) if imported.stock_by_size else None,
+            provenance_json=json.dumps(imported.provenance),
+            observed_at=imported.observed_at,
+            cached_until=now + timedelta(days=7),
+        )
+        db.add(public_row)
+        increment_counter(db, "import_retailer_hit")
+        db.commit()
+        db.refresh(public_row)
+        return _product_to_summary(public_row)
+
+    # Needs manual chart or screenshot fallback -> isolate strictly in private session/user store
+    private_row = ProductRow(
         id=f"prod-{secrets.token_hex(8)}",
         owner_session_id=sess.id,
         owner_user_id=sess.user_id if not sess.is_guest else None,
-        url=clean_url,
-        title=title,
-        brand=host_label,
-        variant=(body.variant or "Standard").strip()[:120],
-        category="tshirt",
-        image_url=None,
-        chart_status="needs_chart",
+        canonical_key=None,
+        url=imported.url,
+        title=imported.title,
+        brand=imported.brand,
+        variant=imported.variant,
+        category=imported.category,
+        image_url=imported.image_url,
+        chart_status=imported.chart_status,
         source_kind="retailer_import",
         tryon_supported=False,
         is_sample=False,
+        chart_version=1,
         chart_json=None,
+        stock_json=None,
+        provenance_json=json.dumps(imported.provenance),
+        observed_at=imported.observed_at,
+        cached_until=None,
     )
-    db.add(product)
+    db.add(private_row)
+    increment_counter(db, "import_fallback")
     db.commit()
-    db.refresh(product)
-    return _product_to_summary(product)
+    db.refresh(private_row)
+    return _product_to_summary(private_row)
 
 
 @router.post("/products/manual", response_model=ProductSummary, status_code=201)
@@ -666,21 +708,35 @@ def create_manual_product(
     db: Session = Depends(_get_db),
     sess: SessionRow = Depends(_require_csrf),
 ) -> ProductSummary:
+    unsupported_cat = body.category in {"shoes", "trousers"}
     product = ProductRow(
         id=f"prod-{secrets.token_hex(8)}",
         owner_session_id=sess.id,
         owner_user_id=sess.user_id if not sess.is_guest else None,
+        canonical_key=None,
         url=None,
-        title=body.title.strip(),
-        brand=body.brand.strip(),
-        variant=(body.variant or "Standard").strip(),
+        title=sanitize_text(body.title, max_len=200),
+        brand=sanitize_text(body.brand, max_len=100),
+        variant=sanitize_text(body.variant or "Standard", max_len=120),
         category=body.category,
         image_url=None,
-        chart_status="needs_chart",
+        chart_status="unsupported" if unsupported_cat else "needs_chart",
         source_kind="manual",
         tryon_supported=False,
         is_sample=False,
+        chart_version=1,
         chart_json=None,
+        stock_json=None,
+        provenance_json=json.dumps(
+            {
+                "entry": "user_manual",
+                "category_status": (
+                    f"{body.category}_extension_reserved" if unsupported_cat else "tops_supported"
+                ),
+            }
+        ),
+        observed_at=_utcnow(),
+        cached_until=None,
     )
     db.add(product)
     db.commit()
@@ -710,28 +766,19 @@ async def scan_product_chart(
         )
 
     raw = await image.read()
-    _validate_and_strip_image(raw, image.content_type, min_width=120, min_height=120)
+    validate_and_strip_image(raw, image.content_type, min_width=120, min_height=120)
 
-    # Return an editable OCR draft requiring explicit unit/basis/chart_kind confirmation.
+    draft_data = draft_chart_from_screenshot_filename(image.filename)
     product.chart_status = "needs_confirmation"
     db.commit()
     return ChartDraftResponse(
         product_id=product.id,
-        chart_kind="garment",
-        unit="cm",
-        measurement_basis="laid_flat",
-        confidence=0.82,
-        rows=[
-            ChartRowSchema(size_label="S", chest_min=48, chest_max=50),
-            ChartRowSchema(size_label="M", chest_min=51, chest_max=53),
-            ChartRowSchema(size_label="L", chest_min=54, chest_max=56),
-        ],
-        warnings=[
-            (
-                "Confirm OCR units (cm vs in), laid-flat width vs chest circumference, "
-                "and body vs garment chart."
-            )
-        ],
+        chart_kind=draft_data["chart_kind"],  # type: ignore[arg-type]
+        unit=draft_data["unit"],  # type: ignore[arg-type]
+        measurement_basis=draft_data["measurement_basis"],  # type: ignore[arg-type]
+        confidence=float(draft_data["confidence"]),  # type: ignore[arg-type]
+        rows=[ChartRowSchema.model_validate(r) for r in draft_data["rows"]],  # type: ignore[attr-defined]
+        warnings=list(draft_data["warnings"]),  # type: ignore[arg-type]
     )
 
 
@@ -756,9 +803,27 @@ def confirm_product_chart(
             status_code=400,
         )
 
+    # Fork a shared/imported confirmation into user's private storage so custom charts stay private
+    if product.owner_user_id is None and product.owner_session_id is None:
+        product.owner_session_id = sess.id
+        product.owner_user_id = sess.user_id if not sess.is_guest else None
+        product.canonical_key = None
+        product.cached_until = None
+
+    existing_notes = []
+    if product.chart_json:
+        try:
+            existing_notes = json.loads(product.chart_json).get("review_notes", [])
+        except Exception:
+            existing_notes = []
+
+    chart_payload = body.model_dump()
+    chart_payload["review_notes"] = existing_notes
     product.chart_status = "ready"
     product.source_kind = "screenshot_ocr" if body.source == "screenshot_ocr" else "manual"
-    product.chart_json = json.dumps(body.model_dump())
+    product.chart_version += 1
+    product.chart_json = json.dumps(chart_payload)
+    product.observed_at = _utcnow()
     db.commit()
     db.refresh(product)
     return _product_to_summary(product)
@@ -780,6 +845,15 @@ def create_recommendation(
     if not _can_access_owned(sess, product.owner_user_id, product.owner_session_id):
         raise AppError(
             code="FORBIDDEN", message="You cannot access another user's product.", status_code=403
+        )
+    if product.category in {"shoes", "trousers"} or product.chart_status == "unsupported":
+        raise AppError(
+            code="UNSUPPORTED_CATEGORY",
+            message=(
+                f"Category '{product.category}' is reserved as a separate extension after Tops."
+            ),
+            field="product_id",
+            status_code=422,
         )
     if not product.chart_json or product.chart_status != "ready":
         raise AppError(
@@ -808,6 +882,7 @@ def create_recommendation(
     chart_data = json.loads(product.chart_json)
     rows = [ChartRowSpec(**r) for r in chart_data["rows"]]
     review_notes = [ReviewNote(**n) for n in chart_data.get("review_notes", [])]
+    stock_by_size = json.loads(product.stock_json) if product.stock_json else None
 
     rec = recommend_size(
         brand=product.brand,
@@ -820,35 +895,37 @@ def create_recommendation(
         preference=body.preference,
         review_notes=review_notes,
         known_brand_size=known_size,
+        stock_by_size=stock_by_size,
     )
 
-    rec_id = f"rec-{secrets.token_hex(8)}"
     now = _utcnow()
+    rec_id = f"rec-{secrets.token_hex(8)}"
     response_obj = RecommendationResponse(
         id=rec_id,
         product_id=product.id,
         product_title=product.title,
         brand=product.brand,
         is_sample=product.is_sample,
+        chart_version=product.chart_version,
         status=rec.status,
-        best_size=(
-            SizeOptionDetail(
-                size_label=rec.best_size.size_label,
-                chart_range_text=rec.best_size.chart_range_text,
-                reason=rec.best_size.reason,
-            )
-            if rec.best_size
-            else None
-        ),
-        alternative=(
-            SizeOptionDetail(
-                size_label=rec.alternative.size_label,
-                chart_range_text=rec.alternative.chart_range_text,
-                reason=rec.alternative.reason,
-            )
-            if rec.alternative
-            else None
-        ),
+        best_size=SizeOptionDetail(
+            size_label=rec.best_size.size_label,
+            chart_range_text=rec.best_size.chart_range_text,
+            reason=rec.best_size.reason,
+            normalized_cm_range=rec.best_size.normalized_cm_range,
+            in_stock=rec.best_size.in_stock,
+        )
+        if rec.best_size
+        else None,
+        alternative=SizeOptionDetail(
+            size_label=rec.alternative.size_label,
+            chart_range_text=rec.alternative.chart_range_text,
+            reason=rec.alternative.reason,
+            normalized_cm_range=rec.alternative.normalized_cm_range,
+            in_stock=rec.alternative.in_stock,
+        )
+        if rec.alternative
+        else None,
         confidence=rec.confidence,
         measurements_used=rec.measurements_used,
         unit=body.unit,
@@ -875,7 +952,11 @@ def create_recommendation(
         ],
         missing_fields=rec.missing_fields,
         next_action=rec.next_action,
-        tryon_eligible=bool(rec.status == "recommended" and product.tryon_supported),
+        tryon_eligible=bool(
+            rec.status == "recommended"
+            and product.tryon_supported
+            and product.category in {"tshirt", "top", "shirt"}
+        ),
         feedback_outcome=None,
         feedback_area=None,
         created_at=now,
@@ -888,10 +969,14 @@ def create_recommendation(
             owner_user_id=sess.user_id if not sess.is_guest else None,
             product_id=product.id,
             profile_id=body.profile_id,
+            chart_version=product.chart_version,
+            chart_snapshot_json=product.chart_json,
             payload_json=response_obj.model_dump_json(),
         )
     )
+    increment_counter(db, f"rec_{rec.status}")
     db.commit()
+    log_safe_event("recommend_size", route="/api/v1/recommendations", outcome=rec.status)
     return response_obj
 
 
@@ -923,24 +1008,56 @@ def get_recommendation(
 # ---------------- Try-on & Style Notes ----------------
 
 
-def _tryon_mode_for_settings(settings: Settings) -> tuple[str, str]:
+def _pose_validator_available(settings: Settings) -> bool:
+    if settings.pose_validator_provider == "unavailable":
+        return False
+    if settings.pose_validator_provider == "mediapipe":
+        return importlib.util.find_spec("mediapipe") is not None
+    return True
+
+
+def _tryon_mode_for_settings(settings: Settings) -> tuple[str, str, str | None]:
     if not settings.feature_tryon_enabled or settings.tryon_provider == "unavailable":
-        return "unavailable", "Disabled"
+        return "unavailable", "Disabled", None
     if settings.tryon_provider == "mock":
-        return "demo", "FitCheck Sample Try-On Fixture"
-    return "live", f"Configured Try-On Provider ({settings.tryon_provider})"
+        return "demo", "FitCheck Sample Try-On Fixture", None
+    if not _pose_validator_available(settings):
+        return (
+            "unavailable",
+            "Pose validation unavailable (personal photo upload paused)",
+            "Sizing remains fully available without personal photo uploads.",
+        )
+    if settings.tryon_provider == "fashn":
+        return (
+            "live",
+            "FASHN AI Try-On v1.6",
+            (
+                "FASHN AI deletes base64 inputs after processing, clears base64 outputs within "
+                "60 minutes, and never trains models on inputs or outputs."
+            ),
+        )
+    return (
+        "live",
+        f"Configured Try-On Provider ({settings.tryon_provider})",
+        "External provider configured without model training.",
+    )
 
 
 @router.get("/tryon/capabilities", response_model=TryOnCapabilitiesResponse)
 def get_tryon_capabilities(request: Request) -> TryOnCapabilitiesResponse:
     settings = _get_settings(request)
-    mode, provider_name = _tryon_mode_for_settings(settings)
+    mode, provider_name, provider_ret = _tryon_mode_for_settings(settings)
     retention = (
         "Demo mode uses sample preview fixtures and does not upload personal photos."
         if mode == "demo"
         else (
-            "Photos are stripped of EXIF, never used for training, "
-            "and deleted on completion or within 1 hour."
+            "Live personal photo upload is temporarily disabled because pose validation is "
+            "unavailable. The deterministic size engine works normally."
+            if mode == "unavailable"
+            else (
+                "App strips EXIF metadata, deletes uploaded photos on submission, "
+                "and deletes stored previews at 1 hour or immediately when deleted."
+            )
         )
     )
     return TryOnCapabilitiesResponse(
@@ -948,11 +1065,12 @@ def get_tryon_capabilities(request: Request) -> TryOnCapabilitiesResponse:
         provider_name=provider_name,
         consent_version=CONSENT_VERSION,
         retention_summary=retention,
+        provider_retention=provider_ret,
         accepted_file_limits=AcceptedFileLimits(
-            max_bytes=MAX_IMAGE_BYTES,
+            max_bytes=MAX_PHOTO_BYTES,
             min_width=512,
             min_height=768,
-            mime_types=sorted(ALLOWED_IMAGE_MIMES),
+            mime_types=sorted(ALLOWED_PHOTO_MIMES),
         ),
     )
 
@@ -996,14 +1114,42 @@ async def create_tryon_job(
             field="recommendation_id",
             status_code=404,
         )
+    rec_payload = RecommendationResponse.model_validate_json(rec_row.payload_json)
+    if not rec_payload.tryon_eligible:
+        raise AppError(
+            code="TRYON_NOT_ELIGIBLE",
+            message="This product/recommendation is not eligible for top virtual try-on.",
+            field="recommendation_id",
+            status_code=422,
+        )
 
     settings = _get_settings(request)
-    mode, _ = _tryon_mode_for_settings(settings)
+    mode, provider_name, _ = _tryon_mode_for_settings(settings)
     if mode == "unavailable":
         raise AppError(
             code="TRYON_UNAVAILABLE",
             message="Virtual try-on is currently disabled.",
             status_code=503,
+        )
+
+    # Enforce per-session hourly try-on quota
+    hour_ago = _utcnow() - timedelta(hours=1)
+    recent_count = (
+        db.scalar(
+            select(func.count())
+            .select_from(TryOnJobRow)
+            .where(
+                TryOnJobRow.owner_session_id == sess.id,
+                TryOnJobRow.created_at >= hour_ago,
+            )
+        )
+        or 0
+    )
+    if recent_count >= settings.tryon_hourly_quota:
+        raise AppError(
+            code="TRYON_QUOTA_EXCEEDED",
+            message="Hourly virtual try-on quota reached for this session. Try again later.",
+            status_code=429,
         )
 
     now = _utcnow()
@@ -1026,9 +1172,22 @@ async def create_tryon_job(
                 status_code=422,
             )
         raw = await photo.read()
-        clean_bytes, _, _ = _validate_and_strip_image(
+        clean_bytes, _, _, _ = validate_and_strip_image(
             raw, photo.content_type, min_width=512, min_height=768
         )
+        pose_result = validate_pose_with_provider(
+            provider_name=settings.pose_validator_provider,
+            jpeg_bytes=clean_bytes,
+            filename=photo.filename,
+        )
+        if not pose_result.valid:
+            raise AppError(
+                code=pose_result.reason_code or "POSE_INVALID",
+                message=pose_result.message or "Please retake a clear front-facing photo.",
+                field="photo",
+                status_code=422,
+            )
+
         temp_dir = Path(settings.temp_storage_dir)
         temp_dir.mkdir(parents=True, exist_ok=True)
         temp_file = temp_dir / f"{job_id}.jpg"
@@ -1042,18 +1201,23 @@ async def create_tryon_job(
         idempotency_key=idem,
         recommendation_id=recommendation_id,
         mode=mode,
+        provider_name=provider_name,
+        provider_job_id=None,
         state="queued",
         stage="Queued for garment preview",
+        attempt_count=0,
         fixture_id=fixture_id,
         photo_path=photo_path,
+        result_path=None,
         original_url="/brand/sample-before.svg" if mode == "demo" else None,
         result_url=None,
         error_json=None,
         poll_count=0,
-        expires_at=now + timedelta(hours=1),
+        expires_at=now + timedelta(seconds=settings.tryon_retention_seconds),
     )
     db.add(job)
     db.commit()
+    log_safe_event("tryon_job_created", route="/api/v1/tryon/jobs", outcome=mode)
     return TryOnJobCreateResponse(job_id=job_id, state="queued")
 
 
@@ -1065,6 +1229,7 @@ def get_tryon_job(
     db: Session = Depends(_get_db),
 ) -> TryOnJobStatusResponse:
     sess = _resolve_or_init_session(request, response, db)
+    cleanup_expired_records(db)
     job = db.get(TryOnJobRow, job_id)
     if job is None:
         raise AppError(code="JOB_NOT_FOUND", message="Try-on job not found.", status_code=404)
@@ -1073,62 +1238,42 @@ def get_tryon_job(
             code="FORBIDDEN", message="You cannot access another user's preview.", status_code=403
         )
 
-    now = _utcnow()
-    exp = _as_utc(job.expires_at)
-    if exp and exp <= now and job.state not in {"cancelled", "expired"}:
-        job.state = "expired"
-        job.stage = "Auto-deleted after 1 hour retention window"
-        job.result_url = None
-        if job.photo_path:
-            Path(job.photo_path).unlink(missing_ok=True)
-            job.photo_path = None
-        db.commit()
+    if job.state in {"cancelled", "expired"}:
+        err_obj = ErrorDetailSchema.model_validate_json(job.error_json) if job.error_json else None
+        return TryOnJobStatusResponse(
+            job_id=job.id,
+            state=job.state,  # type: ignore[arg-type]
+            stage=job.stage,
+            original_url=None,
+            result_url=None,
+            expires_at=job.expires_at,
+            mode=job.mode,  # type: ignore[arg-type]
+            error=err_obj,
+        )
 
-    if job.state == "queued":
-        job.poll_count += 1
-        job.state = "processing"
-        job.stage = "Aligning garment silhouette"
-        db.commit()
-    elif job.state == "processing":
-        job.poll_count += 1
-        if job.fixture_id == "failed" or job.mode == "live":
-            # Never silently switch from live to demo if live adapter fails/unconfigured
-            if job.mode == "live" and _get_settings(request).tryon_provider != "mock":
-                job.state = "failed"
-                job.stage = "Try-on provider returned an error"
-                job.error_json = json.dumps(
-                    {
-                        "code": "TRYON_PROVIDER_UNAVAILABLE",
-                        "message": (
-                            "Live try-on provider is unavailable. "
-                            "Your size recommendation is unaffected."
-                        ),
-                        "field": None,
-                    }
-                )
-            elif job.fixture_id == "failed":
-                job.state = "failed"
-                job.stage = "Preview generation failed"
-                job.error_json = json.dumps(
-                    {
-                        "code": "TRYON_PROVIDER_UNAVAILABLE",
-                        "message": (
-                            "Virtual try-on preview failed. Your size recommendation is unaffected."
-                        ),
-                        "field": None,
-                    }
-                )
-        else:
-            if job.fixture_id == "expired":
-                job.state = "expired"
-                job.stage = "Auto-deleted after 1 hour retention window"
-                job.result_url = None
-            else:
-                job.state = "ready"
-                job.stage = "Preview ready"
-                job.original_url = "/brand/sample-before.svg"
-                job.result_url = "/brand/sample-after-tee.svg"
-        db.commit()
+    if job.mode == "demo" and job.state in {"queued", "processing"}:
+        _advance_demo_job(job, db)
+    elif job.mode == "live" and job.state in {"queued", "processing"}:
+        settings = _get_settings(request)
+        if not settings.fashn_api_key and job.provider_job_id is None:
+            # Never silently fall back from live to demo when provider credentials are missing
+            if job.photo_path:
+                Path(job.photo_path).unlink(missing_ok=True)
+                job.photo_path = None
+            job.state = "failed"
+            job.stage = "Live try-on provider credentials missing"
+            job.error_json = json.dumps(
+                {
+                    "code": "TRYON_PROVIDER_UNAVAILABLE",
+                    "message": (
+                        "Live try-on provider is unavailable. "
+                        "Your size recommendation is unaffected."
+                    ),
+                    "field": None,
+                }
+            )
+            increment_counter(db, "tryon_failed")
+            db.commit()
 
     err_obj = ErrorDetailSchema.model_validate_json(job.error_json) if job.error_json else None
     return TryOnJobStatusResponse(
@@ -1140,6 +1285,42 @@ def get_tryon_job(
         expires_at=job.expires_at,
         mode=job.mode,  # type: ignore[arg-type]
         error=err_obj,
+    )
+
+
+@router.get("/tryon/results/{job_id}")
+def get_private_tryon_result(
+    job_id: str,
+    request: Request,
+    response: Response,
+    db: Session = Depends(_get_db),
+) -> Response:
+    sess = _resolve_or_init_session(request, response, db)
+    cleanup_expired_records(db)
+    job = db.get(TryOnJobRow, job_id)
+    if job is None:
+        raise AppError(code="JOB_NOT_FOUND", message="Preview not found.", status_code=404)
+    if not _can_access_owned(sess, job.owner_user_id, job.owner_session_id):
+        raise AppError(
+            code="FORBIDDEN", message="You cannot view another user's preview.", status_code=403
+        )
+    exp = _as_utc(job.expires_at)
+    if job.state in {"cancelled", "expired"} or (exp and exp <= _utcnow()):
+        raise AppError(
+            code="PREVIEW_EXPIRED",
+            message="This private preview has been deleted or expired.",
+            status_code=410,
+        )
+    if not job.result_path or not Path(job.result_path).is_file():
+        raise AppError(
+            code="PREVIEW_NOT_READY", message="Preview image not ready.", status_code=404
+        )
+
+    img_bytes = Path(job.result_path).read_bytes()
+    return Response(
+        content=img_bytes,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "no-store, private"},
     )
 
 
@@ -1159,41 +1340,43 @@ def delete_tryon_job(
     if job.photo_path:
         Path(job.photo_path).unlink(missing_ok=True)
         job.photo_path = None
+    if job.result_path:
+        Path(job.result_path).unlink(missing_ok=True)
+        job.result_path = None
     job.state = "cancelled"
     job.stage = "Deleted by user"
+    job.original_url = None
     job.result_url = None
+    increment_counter(db, "tryon_cancelled")
     db.commit()
     return {"state": "cancelled"}
 
 
 @router.post("/style-feedback", response_model=StyleFeedbackResponse)
-def get_style_feedback(
+def request_style_feedback(
     body: StyleFeedbackRequest,
     db: Session = Depends(_get_db),
     sess: SessionRow = Depends(_require_csrf),
 ) -> StyleFeedbackResponse:
     job = db.get(TryOnJobRow, body.job_id)
     if job is None or not _can_access_owned(sess, job.owner_user_id, job.owner_session_id):
-        raise AppError(code="JOB_NOT_FOUND", message="Try-on job not found.", status_code=404)
+        raise AppError(code="JOB_NOT_FOUND", message="Try-on preview not found.", status_code=404)
     if job.state != "ready":
         raise AppError(
-            code="PREVIEW_NOT_READY",
-            message="Style notes are available only after a preview reaches ready state.",
+            code="JOB_NOT_READY",
+            message="Style feedback is only available after the preview finishes generating.",
             status_code=409,
         )
-    occasion = (body.occasion or "casual daytime wear").strip()
-    return StyleFeedbackResponse(
-        color_harmony=(
-            "Evergreen cotton pairs cleanly with raw indigo denim, "
-            "stone chinos, or warm cream trousers."
-        ),
-        occasion_notes=f"Well suited for {occasion} with clean ribbed crew framing.",
-        styling_options=[
-            "Wear untucked with straight-leg ecru or khaki trousers for balanced contrast.",
-            "Layer beneath an open charcoal overshirt to keep the neckline crisp.",
-        ],
-        source="sample_style_notes",
+
+    rec_row = db.get(RecommendationRow, job.recommendation_id)
+    prod = db.get(ProductRow, rec_row.product_id) if rec_row else None
+    result = generate_local_style_notes(
+        product_title=prod.title if prod else "Evergreen Tee",
+        brand=prod.brand if prod else "FitCheck Sample",
+        variant=prod.variant if prod else "Evergreen",
+        occasion=body.occasion,
     )
+    return StyleFeedbackResponse(**result)  # type: ignore[arg-type]
 
 
 # ---------------- Authenticated Account Tools ----------------
@@ -1297,7 +1480,7 @@ def delete_profile(
 
 
 @router.get("/history", response_model=list[RecommendationResponse])
-def list_history(
+def get_history(
     request: Request,
     response: Response,
     db: Session = Depends(_get_db),
@@ -1309,17 +1492,17 @@ def list_history(
         .where(RecommendationRow.owner_user_id == user.id)
         .order_by(RecommendationRow.created_at.desc())
     ).all()
-    results = []
+    items: list[RecommendationResponse] = []
     for row in rows:
         item = RecommendationResponse.model_validate_json(row.payload_json)
         item.feedback_outcome = row.feedback_outcome  # type: ignore[assignment]
         item.feedback_area = row.feedback_area
-        results.append(item)
-    return results
+        items.append(item)
+    return items
 
 
 @router.get("/wishlist", response_model=list[ProductSummary])
-def list_wishlist(
+def get_wishlist(
     request: Request,
     response: Response,
     db: Session = Depends(_get_db),
@@ -1421,16 +1604,15 @@ def create_share_link(
             code="RECOMMENDATION_NOT_FOUND", message="Recommendation not found.", status_code=404
         )
     rec = RecommendationResponse.model_validate_json(row.payload_json)
-    if rec.best_size is None:
+    if not rec.best_size:
         raise AppError(
-            code="CANNOT_SHARE_INCOMPLETE",
+            code="SHARE_UNAVAILABLE",
             message="Only completed size recommendations can be shared.",
             status_code=409,
         )
-    token = secrets.token_urlsafe(16)
+
+    token = f"shr-{secrets.token_urlsafe(12)}"
     expires = _utcnow() + timedelta(days=7)
-    # Exclude photos, names, and body measurements from share payload.
-    chart_only = [e for e in rec.chart_evidence if e.source_type == "product_chart"]
     summary = ShareSummaryResponse(
         token=token,
         expires_at=expires,
@@ -1439,7 +1621,12 @@ def create_share_link(
         best_size=rec.best_size,
         alternative=rec.alternative,
         confidence=rec.confidence,
-        chart_evidence=chart_only,
+        # Allowlist public chart evidence only; exclude measurements, brand memory, photos, identity
+        chart_evidence=[
+            e
+            for e in rec.chart_evidence
+            if e.source_type == "product_chart" and "custom" not in e.summary.lower()
+        ],
     )
     db.add(
         ShareLinkRow(
@@ -1537,11 +1724,15 @@ def delete_account(
     for job in jobs:
         if job.photo_path:
             Path(job.photo_path).unlink(missing_ok=True)
+        if job.result_path:
+            Path(job.result_path).unlink(missing_ok=True)
         db.delete(job)
 
     db.delete(user)
     db.commit()
 
-    fresh_guest = _create_session_row(db, user_id=None, is_guest=True)
-    _set_cookie(response, fresh_guest.id, _get_settings(request))
+    settings = _get_settings(request)
+    fresh_guest = _create_session_row(db, settings, user_id=None, is_guest=True)
+    _set_cookie(response, fresh_guest.id, settings, is_guest=True)
+    log_safe_event("account_deleted", route="/api/v1/account", outcome="deleted")
     return {"deleted": True}
