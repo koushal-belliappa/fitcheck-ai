@@ -26,9 +26,11 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.core.telemetry import increment_counter, log_safe_event
+from app.domain.categories import SUPPORTED_CATEGORIES, TRYON_ELIGIBLE_CATEGORIES
 from app.domain.fit_engine.engine import (
     ChartRowSpec,
     ReviewNote,
+    default_fields_for_category,
     recommend_size,
     required_measurements_for_rows,
 )
@@ -91,7 +93,11 @@ from app.schemas.v1 import (
     VerifyResetCodeRequest,
     VerifyResetCodeResponse,
 )
-from app.workers.tryon_worker import _advance_demo_job, cleanup_expired_records
+from app.workers.tryon_worker import (
+    _advance_demo_job,
+    _advance_local_composite_job,
+    cleanup_expired_records,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["v1"])
 
@@ -589,11 +595,11 @@ def _can_access_owned(
 def _product_to_summary(row: ProductRow) -> ProductSummary:
     chart_data = json.loads(row.chart_json) if row.chart_json else None
     chart_preview: ChartPreviewSchema | None = None
-    req_fields: list[Any] = ["chest"]
+    req_fields: list[Any] = default_fields_for_category(row.category)
     if chart_data and chart_data.get("rows"):
         rows_typed = [ChartRowSchema.model_validate(r) for r in chart_data["rows"]]
         specs = [ChartRowSpec(**r.model_dump()) for r in rows_typed]
-        req_fields = required_measurements_for_rows(specs)
+        req_fields = required_measurements_for_rows(specs, category=row.category)
         chart_preview = ChartPreviewSchema(
             chart_kind=chart_data["chart_kind"],
             unit=chart_data["unit"],
@@ -1437,11 +1443,11 @@ def resolve_product(
         image_url=imported.image_url,
         chart_status=imported.chart_status,
         source_kind="retailer_import",
-        tryon_supported=False,
+        tryon_supported=imported.category in TRYON_ELIGIBLE_CATEGORIES,
         is_sample=False,
         chart_version=1,
         chart_json=None,
-        stock_json=None,
+        stock_json=json.dumps(imported.stock_by_size) if imported.stock_by_size else None,
         provenance_json=json.dumps(imported.provenance),
         observed_at=imported.observed_at,
         cached_until=None,
@@ -1459,7 +1465,7 @@ def create_manual_product(
     db: Session = Depends(_get_db),
     sess: SessionRow = Depends(_require_csrf),
 ) -> ProductSummary:
-    unsupported_cat = body.category in {"shoes", "trousers"}
+    unsupported_cat = body.category not in SUPPORTED_CATEGORIES
     product = ProductRow(
         id=f"prod-{secrets.token_hex(8)}",
         owner_session_id=sess.id,
@@ -1473,7 +1479,7 @@ def create_manual_product(
         image_url=None,
         chart_status="unsupported" if unsupported_cat else "needs_chart",
         source_kind="manual",
-        tryon_supported=False,
+        tryon_supported=body.category in TRYON_ELIGIBLE_CATEGORIES,
         is_sample=False,
         chart_version=1,
         chart_json=None,
@@ -1482,7 +1488,9 @@ def create_manual_product(
             {
                 "entry": "user_manual",
                 "category_status": (
-                    f"{body.category}_extension_reserved" if unsupported_cat else "tops_supported"
+                    f"{body.category}_extension_reserved"
+                    if unsupported_cat
+                    else f"{body.category}_supported"
                 ),
             }
         ),
@@ -1538,7 +1546,7 @@ async def scan_product_chart(
     raw = await image.read()
     validate_and_strip_image(raw, image.content_type, min_width=120, min_height=120)
 
-    draft_data = draft_chart_from_screenshot_filename(image.filename)
+    draft_data = draft_chart_from_screenshot_filename(image.filename, category=product.category)
     product.chart_status = "needs_confirmation"
     db.commit()
     return ChartDraftResponse(
@@ -1549,6 +1557,73 @@ async def scan_product_chart(
         confidence=float(draft_data["confidence"]),  # type: ignore[arg-type]
         rows=[ChartRowSchema.model_validate(r) for r in draft_data["rows"]],  # type: ignore[attr-defined]
         warnings=list(draft_data["warnings"]),  # type: ignore[arg-type]
+    )
+
+
+@router.post("/products/{product_id}/image", response_model=ProductSummary)
+async def upload_product_image(
+    product_id: str,
+    image: UploadFile = File(...),
+    db: Session = Depends(_get_db),
+    sess: SessionRow = Depends(_require_csrf),
+) -> ProductSummary:
+    product = db.get(ProductRow, product_id)
+    if product is None:
+        raise AppError(code="PRODUCT_NOT_FOUND", message="Product not found.", status_code=404)
+    if not _can_access_owned(sess, product.owner_user_id, product.owner_session_id):
+        raise AppError(
+            code="FORBIDDEN", message="You cannot modify another user's product.", status_code=403
+        )
+    if product.is_sample:
+        raise AppError(
+            code="SAMPLE_READ_ONLY",
+            message="Sample products have fixed garment imagery.",
+            status_code=400,
+        )
+
+    if product.owner_user_id is None and product.owner_session_id is None:
+        product.owner_session_id = sess.id
+        product.owner_user_id = sess.user_id if not sess.is_guest else None
+        product.canonical_key = None
+        product.cached_until = None
+
+    raw = await image.read()
+    clean_bytes, _, _, _ = validate_and_strip_image(
+        raw, image.content_type, min_width=120, min_height=120, target_size=(640, 800)
+    )
+    product.garment_data_b64 = base64.b64encode(clean_bytes).decode("ascii")
+    product.image_url = f"/api/v1/products/{product.id}/image"
+    product.tryon_supported = product.category in TRYON_ELIGIBLE_CATEGORIES
+    db.commit()
+    db.refresh(product)
+    return _product_to_summary(product)
+
+
+@router.get("/products/{product_id}/image")
+def get_product_image(
+    product_id: str,
+    request: Request,
+    response: Response,
+    db: Session = Depends(_get_db),
+) -> Response:
+    sess = _resolve_or_init_session(request, response, db)
+    product = db.get(ProductRow, product_id)
+    if product is None:
+        raise AppError(code="PRODUCT_NOT_FOUND", message="Product not found.", status_code=404)
+    if not _can_access_owned(sess, product.owner_user_id, product.owner_session_id):
+        raise AppError(
+            code="FORBIDDEN",
+            message="You cannot view another user's product image.",
+            status_code=403,
+        )
+    if not product.garment_data_b64:
+        raise AppError(
+            code="IMAGE_NOT_FOUND", message="No custom garment image uploaded.", status_code=404
+        )
+    return Response(
+        content=base64.b64decode(product.garment_data_b64),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "no-store, private"},
     )
 
 
@@ -1587,8 +1662,11 @@ def confirm_product_chart(
         except Exception:
             existing_notes = []
 
-    chart_payload = body.model_dump()
+    chart_payload = body.model_dump(exclude={"category"})
     chart_payload["review_notes"] = existing_notes
+    if body.category and body.category in SUPPORTED_CATEGORIES:
+        product.category = body.category
+        product.tryon_supported = product.category in TRYON_ELIGIBLE_CATEGORIES
     product.chart_status = "ready"
     product.source_kind = "screenshot_ocr" if body.source == "screenshot_ocr" else "manual"
     product.chart_version += 1
@@ -1616,12 +1694,10 @@ def create_recommendation(
         raise AppError(
             code="FORBIDDEN", message="You cannot access another user's product.", status_code=403
         )
-    if product.category in {"shoes", "trousers"} or product.chart_status == "unsupported":
+    if product.category not in SUPPORTED_CATEGORIES or product.chart_status == "unsupported":
         raise AppError(
             code="UNSUPPORTED_CATEGORY",
-            message=(
-                f"Category '{product.category}' is reserved as a separate extension after Tops."
-            ),
+            message=f"Category '{product.category}' is not supported yet.",
             field="product_id",
             status_code=422,
         )
@@ -1663,6 +1739,7 @@ def create_recommendation(
         measurements=body.measurements,
         measurement_unit=body.unit,
         preference=body.preference,
+        category=product.category,
         review_notes=review_notes,
         known_brand_size=known_size,
         stock_by_size=stock_by_size,
@@ -1724,8 +1801,11 @@ def create_recommendation(
         next_action=rec.next_action,
         tryon_eligible=bool(
             rec.status == "recommended"
-            and product.tryon_supported
-            and product.category in {"tshirt", "top", "shirt"}
+            and product.category in TRYON_ELIGIBLE_CATEGORIES
+            and (
+                product.tryon_supported
+                or product.source_kind in {"manual", "screenshot_ocr", "retailer_import"}
+            )
         ),
         feedback_outcome=None,
         feedback_area=None,
@@ -1797,6 +1877,15 @@ def _tryon_mode_for_settings(settings: Settings) -> tuple[str, str, str | None]:
             "Pose validation unavailable (personal photo upload paused)",
             "Sizing remains fully available without personal photo uploads.",
         )
+    if settings.tryon_provider == "local_composite":
+        return (
+            "live",
+            "FitCheck Studio Preview (Garment & Dress Overlay)",
+            (
+                "Uploaded photo and garment preview stay temporarily in private storage "
+                "for up to 1 hour, are never used for training, and delete immediately on request."
+            ),
+        )
     if settings.tryon_provider == "fashn":
         return (
             "live",
@@ -1853,6 +1942,7 @@ async def create_tryon_job(
     fixture_id: str | None = Form(default=None),
     demo_override: bool = Form(default=False),
     photo: UploadFile | None = File(default=None),
+    garment_photo: UploadFile | None = File(default=None),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     db: Session = Depends(_get_db),
     sess: SessionRow = Depends(_require_csrf),
@@ -1930,6 +2020,15 @@ async def create_tryon_job(
     now = _utcnow()
     job_id = f"job-{secrets.token_hex(8)}"
     photo_path: str | None = None
+    original_data_b64: str | None = None
+    garment_data_uri: str | None = None
+
+    if garment_photo is not None:
+        raw_g = await garment_photo.read()
+        clean_g, _, _, _ = validate_and_strip_image(
+            raw_g, garment_photo.content_type, min_width=100, min_height=100, target_size=(640, 800)
+        )
+        garment_data_uri = f"data:image/jpeg;base64,{base64.b64encode(clean_g).decode('ascii')}"
 
     if mode == "live":
         if consent_version != CONSENT_VERSION:
@@ -1963,11 +2062,15 @@ async def create_tryon_job(
                 status_code=422,
             )
 
+        original_data_b64 = base64.b64encode(clean_bytes).decode("ascii")
         temp_dir = Path(settings.temp_storage_dir)
-        temp_dir.mkdir(parents=True, exist_ok=True)
-        temp_file = temp_dir / f"{job_id}.jpg"
-        temp_file.write_bytes(clean_bytes)
-        photo_path = str(temp_file)
+        try:
+            temp_dir.mkdir(parents=True, exist_ok=True)
+            temp_file = temp_dir / f"{job_id}.jpg"
+            temp_file.write_bytes(clean_bytes)
+            photo_path = str(temp_file)
+        except Exception:
+            photo_path = None
 
     job = TryOnJobRow(
         id=job_id,
@@ -1982,9 +2085,14 @@ async def create_tryon_job(
         stage="Queued for garment preview",
         attempt_count=0,
         fixture_id=fixture_id,
+        garment_image_url=garment_data_uri,
         photo_path=photo_path,
         result_path=None,
-        original_url="/brand/sample-before.svg" if mode == "demo" else None,
+        original_data_b64=original_data_b64,
+        result_data_b64=None,
+        original_url=(
+            "/brand/sample-before.svg" if mode == "demo" else f"/api/v1/tryon/originals/{job_id}"
+        ),
         result_url=None,
         error_json=None,
         poll_count=0,
@@ -2030,11 +2138,15 @@ def get_tryon_job(
         _advance_demo_job(job, db)
     elif job.mode == "live" and job.state in {"queued", "processing"}:
         settings = _get_settings(request)
-        if not settings.fashn_api_key and job.provider_job_id is None:
+        if settings.tryon_provider == "local_composite":
+            _advance_local_composite_job(job, db, settings)
+        elif not settings.fashn_api_key and job.provider_job_id is None:
             # Never silently fall back from live to demo when provider credentials are missing
             if job.photo_path:
                 Path(job.photo_path).unlink(missing_ok=True)
                 job.photo_path = None
+            job.original_data_b64 = None
+            job.original_url = None
             job.state = "failed"
             job.stage = "Live try-on provider credentials missing"
             job.error_json = json.dumps(
@@ -2063,6 +2175,44 @@ def get_tryon_job(
     )
 
 
+@router.get("/tryon/originals/{job_id}")
+def get_private_tryon_original(
+    job_id: str,
+    request: Request,
+    response: Response,
+    db: Session = Depends(_get_db),
+) -> Response:
+    sess = _resolve_or_init_session(request, response, db)
+    cleanup_expired_records(db)
+    job = db.get(TryOnJobRow, job_id)
+    if job is None:
+        raise AppError(code="JOB_NOT_FOUND", message="Original image not found.", status_code=404)
+    if not _can_access_owned(sess, job.owner_user_id, job.owner_session_id):
+        raise AppError(
+            code="FORBIDDEN", message="You cannot view another user's photo.", status_code=403
+        )
+    exp = _as_utc(job.expires_at)
+    if job.state in {"cancelled", "expired"} or (exp and exp <= _utcnow()):
+        raise AppError(
+            code="PREVIEW_EXPIRED",
+            message="This uploaded photo has been deleted or expired.",
+            status_code=410,
+        )
+    if job.original_data_b64:
+        img_bytes = base64.b64decode(job.original_data_b64)
+    elif job.photo_path and Path(job.photo_path).is_file():
+        img_bytes = Path(job.photo_path).read_bytes()
+    else:
+        raise AppError(
+            code="PHOTO_NOT_FOUND", message="Original image unavailable.", status_code=404
+        )
+    return Response(
+        content=img_bytes,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
 @router.get("/tryon/results/{job_id}")
 def get_private_tryon_result(
     job_id: str,
@@ -2086,12 +2236,14 @@ def get_private_tryon_result(
             message="This private preview has been deleted or expired.",
             status_code=410,
         )
-    if not job.result_path or not Path(job.result_path).is_file():
+    if job.result_data_b64:
+        img_bytes = base64.b64decode(job.result_data_b64)
+    elif job.result_path and Path(job.result_path).is_file():
+        img_bytes = Path(job.result_path).read_bytes()
+    else:
         raise AppError(
             code="PREVIEW_NOT_READY", message="Preview image not ready.", status_code=404
         )
-
-    img_bytes = Path(job.result_path).read_bytes()
     return Response(
         content=img_bytes,
         media_type="image/jpeg",
@@ -2118,6 +2270,9 @@ def delete_tryon_job(
     if job.result_path:
         Path(job.result_path).unlink(missing_ok=True)
         job.result_path = None
+    job.original_data_b64 = None
+    job.result_data_b64 = None
+    job.garment_image_url = None
     job.state = "cancelled"
     job.stage = "Deleted by user"
     job.original_url = None
@@ -2149,6 +2304,7 @@ def request_style_feedback(
         product_title=prod.title if prod else "Evergreen Tee",
         brand=prod.brand if prod else "FitCheck Sample",
         variant=prod.variant if prod else "Evergreen",
+        category=prod.category if prod else "tshirt",
         occasion=body.occasion,
     )
     return StyleFeedbackResponse(**result)  # type: ignore[arg-type]

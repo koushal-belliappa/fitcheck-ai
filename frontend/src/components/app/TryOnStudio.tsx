@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   v1Api,
+  type ProductSummary,
   type StyleFeedbackResponse,
   type TryOnCapabilitiesResponse,
   type TryOnJobStatusResponse,
@@ -9,9 +10,10 @@ import { TryOnIcon } from "../icons/FitCheckIcons";
 
 export interface TryOnStudioProps {
   recommendationId: string;
+  product?: ProductSummary | null;
 }
 
-export function TryOnStudio({ recommendationId }: TryOnStudioProps) {
+export function TryOnStudio({ recommendationId, product = null }: TryOnStudioProps) {
   const [caps, setCaps] = useState<TryOnCapabilitiesResponse | null>(null);
   const [capsError, setCapsError] = useState<string | null>(null);
   const [explicitDemo, setExplicitDemo] = useState(false);
@@ -20,7 +22,9 @@ export function TryOnStudio({ recommendationId }: TryOnStudioProps) {
   );
   const [consented, setConsented] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectedGarmentFile, setSelectedGarmentFile] = useState<File | null>(null);
   const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
+  const [localGarmentPreviewUrl, setLocalGarmentPreviewUrl] = useState<string | null>(null);
 
   const [jobStatus, setJobStatus] = useState<TryOnJobStatusResponse | null>(null);
   const [running, setRunning] = useState(false);
@@ -60,6 +64,18 @@ export function TryOnStudio({ recommendationId }: TryOnStudioProps) {
   }, [selectedFile]);
 
   useEffect(() => {
+    if (!selectedGarmentFile) {
+      setLocalGarmentPreviewUrl(null);
+      return;
+    }
+    const objUrl = URL.createObjectURL(selectedGarmentFile);
+    setLocalGarmentPreviewUrl(objUrl);
+    return () => {
+      URL.revokeObjectURL(objUrl);
+    };
+  }, [selectedGarmentFile]);
+
+  useEffect(() => {
     if (!jobStatus || !["queued", "processing"].includes(jobStatus.state)) return;
     const timer = window.setTimeout(async () => {
       try {
@@ -92,6 +108,7 @@ export function TryOnStudio({ recommendationId }: TryOnStudioProps) {
         fixture_id: useDemoFlow ? fixtureMode : undefined,
         demo_override: caps.mode === "live" && explicitDemo ? true : undefined,
         photo: !useDemoFlow ? selectedFile : undefined,
+        garment_photo: !useDemoFlow ? selectedGarmentFile : undefined,
       });
       const initial = await v1Api.getTryOnJob(created.job_id);
       setJobStatus(initial);
@@ -272,21 +289,72 @@ export function TryOnStudio({ recommendationId }: TryOnStudioProps) {
                 </span>
               </label>
 
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-[12px] border border-[var(--line)] bg-[var(--paper)] p-3">
+                  <label
+                    htmlFor="tryon-person-photo"
+                    className="block text-[13px] font-semibold text-[var(--ink)]"
+                  >
+                    1. Upload your portrait photo
+                  </label>
+                  <p className="mt-0.5 text-[12px] text-[var(--muted)]">
+                    Front-facing photo (512×768 min). EXIF stripped &amp; auto-deleted within 1 hr.
+                  </p>
+                  <input
+                    id="tryon-person-photo"
+                    type="file"
+                    aria-label="Upload your front-facing photo"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
+                    className="mt-2 block w-full text-[13px]"
+                  />
+                  {localPreviewUrl && (
+                    <img
+                      src={localPreviewUrl}
+                      alt="Your uploaded photo preview"
+                      className="mt-2 h-24 w-20 rounded-[8px] border border-[var(--line)] object-cover"
+                    />
+                  )}
+                </div>
+
+                <div className="rounded-[12px] border border-[var(--line)] bg-[var(--paper)] p-3">
+                  <label
+                    htmlFor="tryon-garment-photo"
+                    className="block text-[13px] font-semibold text-[var(--ink)]"
+                  >
+                    2. Dress / garment photo (optional)
+                  </label>
+                  <p className="mt-0.5 text-[12px] text-[var(--muted)]">
+                    {product?.image_url && !selectedGarmentFile
+                      ? "Using the imported item image automatically, or pick another flat photo."
+                      : "Upload a clean product/dress photo or leave blank to use the item silhouette."}
+                  </p>
+                  <input
+                    id="tryon-garment-photo"
+                    type="file"
+                    aria-label="Upload dress or garment photo"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(e) => setSelectedGarmentFile(e.target.files?.[0] ?? null)}
+                    className="mt-2 block w-full text-[13px]"
+                  />
+                  {(localGarmentPreviewUrl || product?.image_url) && (
+                    <img
+                      src={localGarmentPreviewUrl ?? product?.image_url ?? ""}
+                      alt={product?.title ?? "Selected dress or garment"}
+                      className="mt-2 h-24 w-20 rounded-[8px] border border-[var(--line)] bg-[var(--surface)] object-contain"
+                    />
+                  )}
+                </div>
+              </div>
+
               <div className="flex flex-wrap items-center gap-3">
-                <input
-                  type="file"
-                  aria-label="Upload your front-facing photo"
-                  accept="image/jpeg,image/png,image/webp"
-                  onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
-                  className="text-[13px]"
-                />
                 <button
                   type="button"
                   disabled={running || !consented || !selectedFile}
                   onClick={handleGenerate}
                   className="h-[48px] cursor-pointer rounded-[12px] bg-[var(--forest)] px-5 text-[14px] font-semibold text-[var(--forest-ink)] disabled:opacity-50"
                 >
-                  Generate preview
+                  {running ? "Applying garment onto photo…" : "Preview garment on my photo"}
                 </button>
               </div>
             </div>

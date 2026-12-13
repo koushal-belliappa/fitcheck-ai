@@ -4,6 +4,7 @@ Run locally on Windows PowerShell via:
     python -m app.workers.tryon_worker
 """
 
+import base64
 import json
 import time
 from datetime import UTC, datetime, timedelta
@@ -16,7 +17,7 @@ from app.core.config import Settings, get_settings
 from app.core.telemetry import increment_counter, log_safe_event
 from app.models.base import Base, build_engine, build_session_factory
 from app.models.v1_models import ProductRow, RecommendationRow, SessionRow, TryOnJobRow
-from app.providers.tryon import FashnTryOnAdapter
+from app.providers.tryon import FashnTryOnAdapter, LocalCompositeTryOnAdapter
 
 DEFAULT_GARMENT_FALLBACK_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 280">'
@@ -34,7 +35,7 @@ def _as_utc(dt: datetime | None) -> datetime | None:
 
 
 def cleanup_expired_records(db: Session) -> int:
-    """Delete expired try-on media files on disk and prune expired guest sessions."""
+    """Delete expired try-on media files/DB blobs and prune expired guest sessions."""
     now = datetime.now(UTC)
     cleaned = 0
 
@@ -42,7 +43,9 @@ def cleanup_expired_records(db: Session) -> int:
     for job in jobs:
         exp = _as_utc(job.expires_at)
         expired_due = exp is not None and exp <= now
-        has_artifacts = bool(job.photo_path or job.result_path)
+        has_artifacts = bool(
+            job.photo_path or job.result_path or job.original_data_b64 or job.result_data_b64
+        )
         if expired_due and (job.state != "expired" or has_artifacts):
             if job.photo_path:
                 Path(job.photo_path).unlink(missing_ok=True)
@@ -50,6 +53,9 @@ def cleanup_expired_records(db: Session) -> int:
             if job.result_path:
                 Path(job.result_path).unlink(missing_ok=True)
                 job.result_path = None
+            job.original_data_b64 = None
+            job.result_data_b64 = None
+            job.garment_image_url = None
             job.result_url = None
             job.original_url = None
             if job.state != "cancelled":
@@ -108,12 +114,115 @@ def _advance_demo_job(job: TryOnJobRow, db: Session) -> None:
         db.commit()
 
 
+def _advance_local_composite_job(
+    job: TryOnJobRow,
+    db: Session,
+    settings: Settings,
+) -> None:
+    """Composite the garment/dress onto the uploaded portrait without external API keys."""
+    if job.state == "queued":
+        job.poll_count += 1
+        job.state = "processing"
+        job.stage = "Aligning dress & garment silhouette onto your photo"
+        db.commit()
+        return
+
+    if job.state != "processing":
+        return
+
+    person_bytes: bytes | None = None
+    if job.photo_path and Path(job.photo_path).is_file():
+        person_bytes = Path(job.photo_path).read_bytes()
+    elif job.original_data_b64:
+        try:
+            person_bytes = base64.b64decode(job.original_data_b64)
+        except Exception:
+            person_bytes = None
+
+    if not person_bytes:
+        job.state = "failed"
+        job.stage = "Input image missing"
+        job.error_json = json.dumps(
+            {
+                "code": "PHOTO_UNAVAILABLE",
+                "message": "Uploaded input photo expired before processing.",
+                "field": "photo",
+            }
+        )
+        increment_counter(db, "tryon_failed")
+        db.commit()
+        return
+
+    rec_row = db.get(RecommendationRow, job.recommendation_id)
+    prod = db.get(ProductRow, rec_row.product_id) if rec_row else None
+    garment_bytes: bytes | None = None
+    if prod and prod.garment_data_b64:
+        try:
+            garment_bytes = base64.b64decode(prod.garment_data_b64)
+        except Exception:
+            garment_bytes = None
+    garment_ref = job.garment_image_url or (prod.image_url if prod else None)
+
+    compositor = LocalCompositeTryOnAdapter()
+    try:
+        result_bytes, _tone = compositor.composite(
+            person_jpeg=person_bytes,
+            garment_bytes=garment_bytes,
+            garment_image_url=garment_ref,
+            category=prod.category if prod else "tshirt",
+            variant=prod.variant if prod else "Evergreen",
+        )
+    except Exception as exc:
+        if job.photo_path:
+            Path(job.photo_path).unlink(missing_ok=True)
+            job.photo_path = None
+        job.state = "failed"
+        job.stage = "Preview compositing failed"
+        job.error_json = json.dumps(
+            {
+                "code": "TRYON_COMPOSITE_FAILED",
+                "message": f"Could not generate preview: {exc}",
+                "field": None,
+            }
+        )
+        increment_counter(db, "tryon_failed")
+        db.commit()
+        return
+
+    # Save temporary result both in DB (for serverless consistency) and optional temp dir
+    results_dir = Path(settings.temp_storage_dir) / "results"
+    try:
+        results_dir.mkdir(parents=True, exist_ok=True)
+        out_path = results_dir / f"{job.id}.jpg"
+        out_path.write_bytes(result_bytes)
+        job.result_path = str(out_path)
+    except Exception:
+        job.result_path = None
+
+    job.result_data_b64 = base64.b64encode(result_bytes).decode("ascii")
+    job.original_url = f"/api/v1/tryon/originals/{job.id}"
+    job.result_url = f"/api/v1/tryon/results/{job.id}"
+    # Delete temporary raw file path immediately while keeping expiring original_data_b64 for slider
+    if job.photo_path:
+        Path(job.photo_path).unlink(missing_ok=True)
+        job.photo_path = None
+    job.state = "ready"
+    job.stage = "Preview ready"
+    job.expires_at = datetime.now(UTC) + timedelta(seconds=settings.tryon_retention_seconds)
+    increment_counter(db, "tryon_ready")
+    db.commit()
+
+
 def _advance_live_job(
     job: TryOnJobRow,
     db: Session,
     settings: Settings,
     adapter: FashnTryOnAdapter,
 ) -> None:
+    if settings.tryon_provider == "local_composite":
+        _advance_local_composite_job(job, db, settings)
+        return
+
     if job.provider_job_id is None:
         if not job.photo_path or not Path(job.photo_path).is_file():
             job.state = "failed"
@@ -217,10 +326,16 @@ def _advance_live_job(
 
     if poll_res.state == "ready" and poll_res.result_bytes:
         results_dir = Path(settings.temp_storage_dir) / "results"
-        results_dir.mkdir(parents=True, exist_ok=True)
-        out_path = results_dir / f"{job.id}.jpg"
-        out_path.write_bytes(poll_res.result_bytes)
-        job.result_path = str(out_path)
+        try:
+            results_dir.mkdir(parents=True, exist_ok=True)
+            out_path = results_dir / f"{job.id}.jpg"
+            out_path.write_bytes(poll_res.result_bytes)
+            job.result_path = str(out_path)
+        except Exception:
+            job.result_path = None
+        job.result_data_b64 = base64.b64encode(poll_res.result_bytes).decode("ascii")
+        if job.original_data_b64 and not job.original_url:
+            job.original_url = f"/api/v1/tryon/originals/{job.id}"
         job.result_url = f"/api/v1/tryon/results/{job.id}"
         job.state = "ready"
         job.stage = poll_res.stage

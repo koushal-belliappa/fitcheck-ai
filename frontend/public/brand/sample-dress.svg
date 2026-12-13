@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 300" role="img" aria-label="Sample Dress Garment">
+  <rect width="240" height="300" rx="18" fill="#F5F1E8"/>
+  <path d="M84 36 L68 58 L84 114 L52 262 L188 262 L156 114 L172 58 L156 36 Q120 62 84 36 Z" fill="#0F6B5C" stroke="#0B3D35" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M84 114 Q120 124 156 114" fill="none" stroke="#DDEEE9" stroke-width="2" stroke-dasharray="4 4"/>
+  <text x="120" y="286" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#5A5A62">SAMPLE GARMENT</text>
+</svg>

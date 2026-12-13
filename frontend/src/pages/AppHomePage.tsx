@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AppShell } from "../components/AppShell";
-import { MeasurementsPanel } from "../components/app/MeasurementsPanel";
+import { MeasurementsPanel, type ExtraMeasurementDim } from "../components/app/MeasurementsPanel";
 import { ProductIntakePanel } from "../components/app/ProductIntakePanel";
 import { RecommendationLabelCard } from "../components/app/RecommendationLabelCard";
 import { TryOnStudio } from "../components/app/TryOnStudio";
@@ -29,9 +29,11 @@ export default function AppHomePage() {
   const [chest, setChest] = useState(
     () => searchParams.get("chest") || initialDraft.chest || "100"
   );
-  const [extraMeasurements, setExtraMeasurements] = useState<
-    Record<"shoulder" | "sleeve" | "length", string>
-  >({
+  const [extraMeasurements, setExtraMeasurements] = useState<Record<ExtraMeasurementDim, string>>({
+    waist: "",
+    hip: "",
+    inseam: "",
+    foot_length: "",
     shoulder: "",
     sleeve: "",
     length: "",
@@ -296,6 +298,10 @@ export default function AppHomePage() {
       setChest((prev) => convertMeasurementInput(prev, unit, nextUnit));
     }
     setExtraMeasurements((prev) => ({
+      waist: convertMeasurementInput(prev.waist, unit, nextUnit),
+      hip: convertMeasurementInput(prev.hip, unit, nextUnit),
+      inseam: convertMeasurementInput(prev.inseam, unit, nextUnit),
+      foot_length: convertMeasurementInput(prev.foot_length, unit, nextUnit),
       shoulder: convertMeasurementInput(prev.shoulder, unit, nextUnit),
       sleeve: convertMeasurementInput(prev.sleeve, unit, nextUnit),
       length: convertMeasurementInput(prev.length, unit, nextUnit),
@@ -315,6 +321,15 @@ export default function AppHomePage() {
           chosen.unit === "in" ? chosen.measurements.chest * 2.54 : chosen.measurements.chest;
       }
       setExtraMeasurements({
+        waist:
+          typeof chosen.measurements.waist === "number" ? String(chosen.measurements.waist) : "",
+        hip: typeof chosen.measurements.hip === "number" ? String(chosen.measurements.hip) : "",
+        inseam:
+          typeof chosen.measurements.inseam === "number" ? String(chosen.measurements.inseam) : "",
+        foot_length:
+          typeof chosen.measurements.foot_length === "number"
+            ? String(chosen.measurements.foot_length)
+            : "",
         shoulder:
           typeof chosen.measurements.shoulder === "number"
             ? String(chosen.measurements.shoulder)
@@ -336,7 +351,15 @@ export default function AppHomePage() {
     const chestNum = Number(chest);
     const measurements: Record<string, number> =
       chest.trim() && Number.isFinite(chestNum) && chestNum > 0 ? { chest: chestNum } : {};
-    for (const dim of ["shoulder", "sleeve", "length"] as const) {
+    for (const dim of [
+      "waist",
+      "hip",
+      "inseam",
+      "foot_length",
+      "shoulder",
+      "sleeve",
+      "length",
+    ] as const) {
       if (product.required_measurements.includes(dim)) {
         const raw = extraMeasurements[dim];
         const parsed = raw ? Number(raw) : NaN;
@@ -500,7 +523,9 @@ export default function AppHomePage() {
             onOpenTryOn={() => setShowTryOn(true)}
           />
 
-          {showTryOn && recommendation && <TryOnStudio recommendationId={recommendation.id} />}
+          {showTryOn && recommendation && (
+            <TryOnStudio recommendationId={recommendation.id} product={product} />
+          )}
         </div>
       </div>
     </AppShell>

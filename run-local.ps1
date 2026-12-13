@@ -139,6 +139,9 @@ Import-DotEnvIfPresent -Path $EnvFile
 
 # Force single-origin combined local configuration unless caller explicitly overrides database/providers.
 if ([string]::IsNullOrEmpty($env:APP_ENV)) { $env:APP_ENV = "development" }
+if ([string]::IsNullOrEmpty($env:PAGE_FETCHER_PROVIDER)) { $env:PAGE_FETCHER_PROVIDER = "http" }
+if ([string]::IsNullOrEmpty($env:ALLOWED_RETAILER_HOSTS)) { $env:ALLOWED_RETAILER_HOSTS = "*" }
+if ([string]::IsNullOrEmpty($env:TRYON_PROVIDER)) { $env:TRYON_PROVIDER = "local_composite" }
 $env:SERVE_FRONTEND = "true"
 $env:FRONTEND_DIST_DIR = ""
 $env:VITE_API_MODE = "live"

@@ -1,15 +1,23 @@
 import { useState, type FormEvent } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { Link } from "react-router-dom";
-import type { FitPreference, ProductSummary, Profile, UnitSystem } from "../../lib/v1Api";
+import type {
+  FitPreference,
+  MeasurementDim,
+  ProductSummary,
+  Profile,
+  UnitSystem,
+} from "../../lib/v1Api";
 import { MeasurementsIcon } from "../icons/FitCheckIcons";
+
+export type ExtraMeasurementDim = Exclude<MeasurementDim, "chest">;
 
 export interface MeasurementsPanelProps {
   product: ProductSummary | null;
   chest: string;
   onChestChange: (val: string) => void;
-  extraMeasurements?: Partial<Record<"shoulder" | "sleeve" | "length", string>>;
-  onExtraMeasurementChange?: (dim: "shoulder" | "sleeve" | "length", val: string) => void;
+  extraMeasurements?: Partial<Record<ExtraMeasurementDim, string>>;
+  onExtraMeasurementChange?: (dim: ExtraMeasurementDim, val: string) => void;
   unit: UnitSystem;
   onUnitSwitch: (nextUnit: UnitSystem) => void;
   preference: FitPreference;
@@ -29,9 +37,37 @@ const PREF_OPTIONS: Array<{ id: FitPreference; label: string; hint: string }> = 
 ];
 
 const SECONDARY_DIM_META: Record<
-  "shoulder" | "sleeve" | "length",
+  ExtraMeasurementDim,
   { label: string; placeholderCm: string; placeholderIn: string; minCm: number; maxCm: number }
 > = {
+  waist: {
+    label: "Waist circumference",
+    placeholderCm: "78",
+    placeholderIn: "30.7",
+    minCm: 45,
+    maxCm: 160,
+  },
+  hip: {
+    label: "Hip circumference",
+    placeholderCm: "98",
+    placeholderIn: "38.6",
+    minCm: 55,
+    maxCm: 180,
+  },
+  inseam: {
+    label: "Inseam / inside leg",
+    placeholderCm: "79",
+    placeholderIn: "31",
+    minCm: 35,
+    maxCm: 110,
+  },
+  foot_length: {
+    label: "Foot length (heel to longest toe)",
+    placeholderCm: "26.5",
+    placeholderIn: "10.4",
+    minCm: 12,
+    maxCm: 38,
+  },
   shoulder: {
     label: "Shoulder width",
     placeholderCm: "46",
@@ -47,13 +83,23 @@ const SECONDARY_DIM_META: Record<
     maxCm: 95,
   },
   length: {
-    label: "Back / torso length",
+    label: "Garment / torso length",
     placeholderCm: "71",
     placeholderIn: "28",
     minCm: 35,
-    maxCm: 120,
+    maxCm: 165,
   },
 };
+
+const EXTRA_DIM_ORDER: readonly ExtraMeasurementDim[] = [
+  "waist",
+  "hip",
+  "inseam",
+  "foot_length",
+  "shoulder",
+  "sleeve",
+  "length",
+];
 
 export function MeasurementsPanel({
   product,
@@ -170,7 +216,9 @@ export function MeasurementsPanel({
           <div>
             <div className="flex items-center justify-between gap-2">
               <label htmlFor="chest-input" className="text-[14px] font-semibold text-[var(--ink)]">
-                Chest circumference ({unit})
+                {product?.category === "dress"
+                  ? `Bust / Chest circumference (${unit})`
+                  : `Chest circumference (${unit})`}
               </label>
               <button
                 type="button"
@@ -224,37 +272,41 @@ export function MeasurementsPanel({
           </div>
         )}
 
-        {(["shoulder", "sleeve", "length"] as const)
-          .filter((dim) => reqDims.includes(dim))
-          .map((dim) => {
-            const meta = SECONDARY_DIM_META[dim];
-            return (
-              <div key={dim}>
-                <label
-                  htmlFor={`${dim}-input`}
-                  className="block text-[14px] font-semibold text-[var(--ink)]"
-                >
-                  {meta.label} ({unit})
-                </label>
-                <div className="mt-1.5 flex items-center gap-2">
-                  <input
-                    id={`${dim}-input`}
-                    type="number"
-                    step="0.1"
-                    min={unit === "cm" ? meta.minCm : Math.round(meta.minCm / 2.54)}
-                    max={unit === "cm" ? meta.maxCm : Math.round(meta.maxCm / 2.54)}
-                    value={extraMeasurements[dim] ?? ""}
-                    onChange={(e) => onExtraMeasurementChange?.(dim, e.target.value)}
-                    placeholder={unit === "cm" ? meta.placeholderCm : meta.placeholderIn}
-                    className="tabular-nums h-[48px] flex-1 rounded-[12px] border border-[var(--field-border)] bg-[var(--paper)] px-4 text-[15px] font-semibold text-[var(--ink)]"
-                  />
-                  <span className="inline-flex h-[48px] min-w-[52px] items-center justify-center rounded-[12px] border border-[var(--line)] bg-[var(--paper)] text-[14px] font-bold text-[var(--muted)]">
-                    {unit}
-                  </span>
-                </div>
+        {EXTRA_DIM_ORDER.filter((dim) => reqDims.includes(dim)).map((dim) => {
+          const meta = SECONDARY_DIM_META[dim];
+          return (
+            <div key={dim}>
+              <label
+                htmlFor={`${dim}-input`}
+                className="block text-[14px] font-semibold text-[var(--ink)]"
+              >
+                {meta.label} ({unit})
+              </label>
+              <div className="mt-1.5 flex items-center gap-2">
+                <input
+                  id={`${dim}-input`}
+                  type="number"
+                  step="0.1"
+                  min={unit === "cm" ? meta.minCm : Math.round(meta.minCm / 2.54)}
+                  max={unit === "cm" ? meta.maxCm : Math.round(meta.maxCm / 2.54)}
+                  value={extraMeasurements[dim] ?? ""}
+                  onChange={(e) => onExtraMeasurementChange?.(dim, e.target.value)}
+                  placeholder={unit === "cm" ? meta.placeholderCm : meta.placeholderIn}
+                  className="tabular-nums h-[48px] flex-1 rounded-[12px] border border-[var(--field-border)] bg-[var(--paper)] px-4 text-[15px] font-semibold text-[var(--ink)]"
+                />
+                <span className="inline-flex h-[48px] min-w-[52px] items-center justify-center rounded-[12px] border border-[var(--line)] bg-[var(--paper)] text-[14px] font-bold text-[var(--muted)]">
+                  {unit}
+                </span>
               </div>
-            );
-          })}
+              {dim === "foot_length" && (
+                <p className="mt-1 text-[12px] text-[var(--muted)]">
+                  Stand with your heel against a wall on paper, mark your longest toe, and measure
+                  that distance.
+                </p>
+              )}
+            </div>
+          );
+        })}
 
         {/* Smoked-glass liquid capsule selector for Snug / Regular / Relaxed + responsive shirt waist outline */}
         <div>

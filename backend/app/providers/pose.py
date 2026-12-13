@@ -9,7 +9,7 @@ from PIL import Image, ImageOps, ImageStat
 from app.core.errors import AppError
 
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
-ALLOWED_PHOTO_MIMES = {"image/jpeg", "image/png", "image/webp"}
+ALLOWED_PHOTO_MIMES = {"image/jpeg", "image/jpg", "image/png", "image/webp"}
 
 
 @dataclass(frozen=True)
@@ -25,9 +25,11 @@ def validate_and_strip_image(
     *,
     min_width: int = 512,
     min_height: int = 768,
+    target_size: tuple[int, int] = (768, 1024),
 ) -> tuple[bytes, int, int, bytes]:
     """Decode JPEG/PNG/WebP, enforce byte/pixel dimensions, strip EXIF, return clean JPEG bytes."""
-    if content_type not in ALLOWED_PHOTO_MIMES:
+    norm_type = (content_type or "").split(";")[0].strip().lower()
+    if norm_type not in ALLOWED_PHOTO_MIMES:
         raise AppError(
             code="UNSUPPORTED_MEDIA_TYPE",
             message="Use a JPEG, PNG, or WebP image.",
@@ -56,8 +58,8 @@ def validate_and_strip_image(
                     status_code=422,
                 )
             downscaled = img.copy()
-            if max(width, height) > 1024:
-                downscaled.thumbnail((768, 1024))
+            if width > target_size[0] or height > target_size[1]:
+                downscaled.thumbnail(target_size)
             buf = BytesIO()
             # Re-saving pixel buffer strips all EXIF, GPS, camera and ICC metadata
             downscaled.save(buf, format="JPEG", quality=88)

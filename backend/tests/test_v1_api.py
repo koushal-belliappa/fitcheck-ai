@@ -402,27 +402,29 @@ def test_documented_retailer_loomcraft_cache_ambiguous_and_category_extension(
     assert ambig.status_code == 200
     assert ambig.json()["chart_status"] == "needs_confirmation"
 
-    # Unsupported shoe category -> unsupported + cannot run try-on or size recommendation
+    # Shoe URL resolves to footwear chart, matches foot_length, and keeps try-on disabled
     shoe = client.post(
         "/api/v1/products/resolve",
         headers={"X-CSRF-Token": csrf},
         json={"url": "https://loomcraft.example/products/running-shoe"},
     )
     assert shoe.status_code == 200
-    assert shoe.json()["chart_status"] == "unsupported"
+    assert shoe.json()["category"] == "shoes"
+    assert shoe.json()["chart_status"] == "ready"
     assert shoe.json()["tryon_supported"] is False
     shoe_rec = client.post(
         "/api/v1/recommendations",
         headers={"X-CSRF-Token": csrf},
         json={
             "product_id": shoe.json()["product_id"],
-            "measurements": {"chest": 100},
+            "measurements": {"foot_length": 26.8},
             "unit": "cm",
             "preference": "regular",
         },
     )
-    assert shoe_rec.status_code == 422
-    assert shoe_rec.json()["error"]["code"] == "UNSUPPORTED_CATEGORY"
+    assert shoe_rec.status_code == 200
+    assert shoe_rec.json()["best_size"]["size_label"] == "US 9 / EU 42"
+    assert shoe_rec.json()["tryon_eligible"] is False
 
 
 def test_pose_validation_rejects_bad_photos_and_unavailable_pose_keeps_sizing_working(
@@ -1074,3 +1076,128 @@ def test_ephemeral_vercel_phone_and_reset_across_instances(tmp_path: Path, monke
     )
     assert reset_b.status_code == 200
     assert reset_b.json()["reset"] is True
+
+
+def test_real_dress_url_and_local_composite_photo_tryon_with_cleanup(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import httpx
+
+    def _rgb_png(w: int, h: int, rgb: tuple[int, int, int]) -> bytes:
+        img = Image.new("RGB", (w, h), color=rgb)
+        buf = BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+
+    dress_html = """
+    <html><head>
+      <meta property="og:title" content="Botanical Midi Wrap Dress" />
+      <meta property="og:site_name" content="Verdant Loom" />
+    </head><body>
+      <table>
+        <tr><th>Size</th><th>Bust (cm)</th><th>Waist (cm)</th><th>Hip (cm)</th></tr>
+        <tr><td>S</td><td>84-88</td><td>66-70</td><td>90-94</td></tr>
+        <tr><td>M</td><td>89-94</td><td>71-76</td><td>95-100</td></tr>
+      </table>
+    </body></html>
+    """
+
+    orig_get = httpx.Client.get
+
+    def fake_get(
+        self: httpx.Client, url: object, *args: object, **kwargs: object
+    ) -> httpx.Response:
+        if "verdantloom.example" not in str(url):
+            return orig_get(self, url, *args, **kwargs)  # type: ignore[arg-type]
+        return httpx.Response(
+            status_code=200,
+            headers={"content-type": "text/html; charset=utf-8"},
+            text=dress_html,
+            request=httpx.Request("GET", str(url)),
+        )
+
+    monkeypatch.setattr(
+        "socket.getaddrinfo", lambda host, port: [(2, 1, 6, "", ("93.184.216.34", 0))]
+    )
+    monkeypatch.setattr(httpx.Client, "get", fake_get)
+
+    client, app = _make_client(
+        tmp_path,
+        page_fetcher_provider="http",
+        allowed_retailer_hosts=["*"],
+        tryon_provider="local_composite",
+    )
+    csrf = str(_init_session(client)["csrf_token"])
+
+    resolved = client.post(
+        "/api/v1/products/resolve",
+        headers={"X-CSRF-Token": csrf},
+        json={"url": "https://verdantloom.example/dresses/botanical-midi-dress"},
+    )
+    assert resolved.status_code == 200
+    prod_data = resolved.json()
+    assert prod_data["category"] == "dress"
+    assert prod_data["chart_status"] == "ready"
+    assert prod_data["tryon_supported"] is True
+
+    rec = client.post(
+        "/api/v1/recommendations",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "product_id": prod_data["product_id"],
+            "measurements": {"chest": 91, "waist": 73, "hip": 97},
+            "unit": "cm",
+            "preference": "regular",
+        },
+    )
+    assert rec.status_code == 200
+    rec_data = rec.json()
+    assert rec_data["best_size"]["size_label"] == "M"
+    assert rec_data["tryon_eligible"] is True
+
+    created_job = client.post(
+        "/api/v1/tryon/jobs",
+        headers={"X-CSRF-Token": csrf, "Idempotency-Key": "idem-dress-composite-1"},
+        data={"recommendation_id": rec_data["id"], "consent_version": "2026-12-v1"},
+        files={
+            "photo": ("person.png", _rgb_png(540, 800, (215, 200, 185)), "image/png"),
+            "garment_photo": ("dress.png", _rgb_png(320, 420, (190, 48, 68)), "image/png"),
+        },
+    )
+    assert created_job.status_code == 202
+    job_id = created_job.json()["job_id"]
+
+    # Step 1: queued -> processing, step 2: composited -> ready
+    p1 = client.get(f"/api/v1/tryon/jobs/{job_id}").json()
+    assert p1["state"] == "processing"
+    p2 = client.get(f"/api/v1/tryon/jobs/{job_id}").json()
+    assert p2["state"] == "ready"
+    assert p2["mode"] == "live"
+    assert p2["original_url"] == f"/api/v1/tryon/originals/{job_id}"
+    assert p2["result_url"] == f"/api/v1/tryon/results/{job_id}"
+
+    # Verify DB-backed original & composited images serve cleanly
+    orig_img = client.get(p2["original_url"])
+    res_img = client.get(p2["result_url"])
+    assert orig_img.status_code == 200 and orig_img.headers["content-type"] == "image/jpeg"
+    assert res_img.status_code == 200 and res_img.headers["content-type"] == "image/jpeg"
+    assert res_img.content != orig_img.content
+
+    notes = client.post(
+        "/api/v1/style-feedback",
+        headers={"X-CSRF-Token": csrf},
+        json={"job_id": job_id, "occasion": "garden dinner", "opt_in": True},
+    )
+    assert notes.status_code == 200
+    assert "garden dinner" in notes.json()["occasion_notes"]
+
+    # Deleting preview immediately purges DB media & temp paths
+    deleted = client.delete(f"/api/v1/tryon/jobs/{job_id}", headers={"X-CSRF-Token": csrf})
+    assert deleted.status_code == 200
+    with app.state.db_session_factory() as db:  # type: ignore[attr-defined]
+        row = db.get(TryOnJobRow, job_id)
+        assert row is not None
+        assert row.original_data_b64 is None
+        assert row.result_data_b64 is None
+        assert row.garment_image_url is None
+    assert client.get(p2["result_url"]).status_code == 410

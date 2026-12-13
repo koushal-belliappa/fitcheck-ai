@@ -24,17 +24,61 @@ GARMENT_EASE_RANGE_CM: dict[FitPreference, tuple[float, float]] = {
 }
 
 GARMENT_TARGET_EASE_CM: dict[FitPreference, dict[str, float]] = {
-    "snug": {"chest": 2.5, "shoulder": 1.0, "sleeve": 0.0, "length": 0.0},
-    "regular": {"chest": 6.5, "shoulder": 2.0, "sleeve": 0.0, "length": 0.0},
-    "relaxed": {"chest": 11.5, "shoulder": 3.5, "sleeve": 0.0, "length": 0.0},
+    "snug": {
+        "chest": 2.5,
+        "waist": 1.5,
+        "hip": 2.0,
+        "shoulder": 1.0,
+        "sleeve": 0.0,
+        "length": 0.0,
+        "inseam": 0.0,
+        "foot_length": 0.0,
+    },
+    "regular": {
+        "chest": 6.5,
+        "waist": 3.5,
+        "hip": 4.5,
+        "shoulder": 2.0,
+        "sleeve": 0.0,
+        "length": 0.0,
+        "inseam": 0.0,
+        "foot_length": 0.0,
+    },
+    "relaxed": {
+        "chest": 11.5,
+        "waist": 6.5,
+        "hip": 7.5,
+        "shoulder": 3.5,
+        "sleeve": 0.0,
+        "length": 0.0,
+        "inseam": 0.0,
+        "foot_length": 0.0,
+    },
 }
 
 DIM_PRIORITY: dict[str, float] = {
     "chest": 1.0,
+    "waist": 0.9,
+    "hip": 0.85,
+    "foot_length": 1.0,
+    "inseam": 0.4,
     "shoulder": 0.45,
     "sleeve": 0.3,
     "length": 0.25,
 }
+
+DIMENSION_ORDER: tuple[str, ...] = (
+    "chest",
+    "waist",
+    "hip",
+    "foot_length",
+    "inseam",
+    "shoulder",
+    "sleeve",
+    "length",
+)
+
+CIRCUMFERENCE_DIMS: frozenset[str] = frozenset({"chest", "waist", "hip"})
 
 
 @dataclass(frozen=True)
@@ -42,6 +86,14 @@ class ChartRowSpec:
     size_label: str
     chest_min: float | None = None
     chest_max: float | None = None
+    waist_min: float | None = None
+    waist_max: float | None = None
+    hip_min: float | None = None
+    hip_max: float | None = None
+    inseam_min: float | None = None
+    inseam_max: float | None = None
+    foot_length_min: float | None = None
+    foot_length_max: float | None = None
     shoulder_min: float | None = None
     shoulder_max: float | None = None
     sleeve_min: float | None = None
@@ -107,15 +159,28 @@ def _format_num(value: float) -> str:
     return f"{rounded:.1f}"
 
 
-def required_measurements_for_rows(rows: list[ChartRowSpec]) -> list[str]:
+def default_fields_for_category(category: str | None) -> list[str]:
+    norm = (category or "tshirt").strip().lower()
+    if norm == "shoes":
+        return ["foot_length"]
+    if norm == "trousers":
+        return ["waist", "hip", "inseam"]
+    if norm == "dress":
+        return ["chest", "waist", "hip", "length"]
+    return ["chest"]
+
+
+def required_measurements_for_rows(
+    rows: list[ChartRowSpec], category: str | None = None
+) -> list[str]:
     fields: list[str] = []
-    for dim in ("chest", "shoulder", "sleeve", "length"):
+    for dim in DIMENSION_ORDER:
         if any(
             getattr(r, f"{dim}_min") is not None or getattr(r, f"{dim}_max") is not None
             for r in rows
         ):
             fields.append(dim)
-    return fields or ["chest"]
+    return fields or default_fields_for_category(category)
 
 
 def _row_bounds_cm(
@@ -133,9 +198,9 @@ def _row_bounds_cm(
     assert low is not None and high is not None
     if low > high:
         low, high = high, low
-    # Only flat width dimensions (chest on tops) double when source confirms laid_flat.
-    # Sleeve, shoulder seam, and length remain linear measurements.
-    factor = 2.0 if (basis == "laid_flat" and dim == "chest") else 1.0
+    # Only flat width circumferences (chest/waist/hip) double when source confirms laid_flat.
+    # Sleeve, shoulder seam, inseam, foot_length, and length remain linear measurements.
+    factor = 2.0 if (basis == "laid_flat" and dim in CIRCUMFERENCE_DIMS) else 1.0
     return to_cm(low * factor, chart_unit), to_cm(high * factor, chart_unit)
 
 
@@ -151,9 +216,10 @@ def _format_range(
         return "Chart range unavailable"
     low = from_cm(bounds[0], display_unit)
     high = from_cm(bounds[1], display_unit)
+    dim_label = dim.replace("_", " ")
     if abs(low - high) < 0.15:
-        return f"{_format_num(low)} {display_unit} {dim}"
-    return f"{_format_num(low)}–{_format_num(high)} {display_unit} {dim}"
+        return f"{_format_num(low)} {display_unit} {dim_label}"
+    return f"{_format_num(low)}–{_format_num(high)} {display_unit} {dim_label}"
 
 
 def _distance_to_band(target: float, low: float, high: float) -> float:
@@ -190,6 +256,21 @@ def _single_row_match_index(
     return best_idx
 
 
+def _pick_primary_dimension(req_fields: list[str], category: str) -> str:
+    norm = category.strip().lower()
+    if norm == "shoes" and "foot_length" in req_fields:
+        return "foot_length"
+    if norm == "trousers" and "waist" in req_fields:
+        return "waist"
+    if "chest" in req_fields:
+        return "chest"
+    if "waist" in req_fields:
+        return "waist"
+    if "foot_length" in req_fields:
+        return "foot_length"
+    return req_fields[0]
+
+
 def recommend_size(
     *,
     brand: str,
@@ -200,6 +281,7 @@ def recommend_size(
     measurements: dict[str, float],
     measurement_unit: Unit,
     preference: FitPreference,
+    category: str = "tshirt",
     review_notes: list[ReviewNote] | None = None,
     known_brand_size: str | None = None,
     stock_by_size: dict[str, bool] | None = None,
@@ -235,8 +317,9 @@ def recommend_size(
             ),
         )
 
-    req_fields = required_measurements_for_rows(rows)
-    primary_dim = "chest" if "chest" in req_fields else req_fields[0]
+    req_fields = required_measurements_for_rows(rows, category=category)
+    primary_dim = _pick_primary_dimension(req_fields, category)
+    primary_label = primary_dim.replace("_", " ")
 
     provided = {k: v for k, v in measurements.items() if k in req_fields and v > 0}
     missing = [f for f in req_fields if f not in provided]
@@ -249,7 +332,7 @@ def recommend_size(
                     source_type="brand_memory",
                     summary=(
                         f"Saved size in {brand}: {known_brand_size} "
-                        f"(awaiting {primary_dim} measurement)."
+                        f"(awaiting {primary_label} measurement)."
                     ),
                 )
             )
@@ -266,14 +349,15 @@ def recommend_size(
             ],
             missing_fields=missing or [primary_dim],
             next_action=(
-                f"Enter your {primary_dim} measurement to compare against the {brand} chart."
+                f"Enter your {primary_label} measurement to compare against the {brand} chart."
             ),
         )
 
     body_cm = {dim: to_cm(val, measurement_unit) for dim, val in provided.items()}
-    # Body charts compare body dimensions directly (never apply a second garment ease offset).
-    # Garment charts compare against explicit wearing ease ranges.
-    if chart_kind == "garment":
+    # Body charts and footwear charts compare directly; finished-garment apparel charts
+    # apply explicit wearing ease offsets for chest/waist/hip/shoulder.
+    is_shoe = category.strip().lower() == "shoes" or primary_dim == "foot_length"
+    if chart_kind == "garment" and not is_shoe:
         targets_cm = {
             dim: body_cm[dim] + GARMENT_TARGET_EASE_CM[preference].get(dim, 0.0) for dim in body_cm
         }
@@ -306,7 +390,7 @@ def recommend_size(
 
     min_chart_cm = ordered_by_size[0][2][0]
     max_chart_cm = ordered_by_size[-1][2][1]
-    outside_tolerance_cm = 4.0
+    outside_tolerance_cm = 1.8 if is_shoe else 4.0
 
     if primary_target < min_chart_cm - outside_tolerance_cm:
         min_disp = _format_num(from_cm(min_chart_cm, measurement_unit))
@@ -322,7 +406,7 @@ def recommend_size(
                     source_type="product_chart",
                     summary=(
                         f"Smallest listed size {ordered_by_size[0][1].size_label} starts at "
-                        f"{min_disp} {measurement_unit} {primary_dim}."
+                        f"{min_disp} {measurement_unit} {primary_label}."
                     ),
                     value=round(from_cm(min_chart_cm, measurement_unit), 1),
                     unit=measurement_unit,
@@ -348,7 +432,7 @@ def recommend_size(
                     source_type="product_chart",
                     summary=(
                         f"Largest listed size {ordered_by_size[-1][1].size_label} ends at "
-                        f"{max_disp} {measurement_unit} {primary_dim}."
+                        f"{max_disp} {measurement_unit} {primary_label}."
                     ),
                     value=round(from_cm(max_chart_cm, measurement_unit), 1),
                     unit=measurement_unit,
@@ -360,7 +444,7 @@ def recommend_size(
             ),
         )
 
-    # Review nudges are bounded (<= 0.35 cm) so reviews can break only near-ties.
+    # Bounded nudges (<= 0.35 cm apparel, <= 0.2 cm footwear) break only near-ties.
     has_runs_small = any(n.direction == "runs_small" and n.count >= 3 for n in deduped_reviews)
     has_runs_large = any(n.direction == "runs_large" and n.count >= 3 for n in deduped_reviews)
     conflicting_reviews = has_runs_small and has_runs_large
@@ -368,23 +452,31 @@ def recommend_size(
 
     review_nudge = 0.0
     if not conflicting_reviews:
+        nudge_cap = 0.2 if is_shoe else 0.35
         if has_runs_small:
-            review_nudge = 0.35
+            review_nudge = nudge_cap
         elif has_runs_large:
-            review_nudge = -0.35
+            review_nudge = -nudge_cap
 
-    # On body charts, preference steers only borderline neighbors where adjacent
-    # sizes are plausible (<= 2.0 cm edge) without altering mid-band body fits.
+    # On body/shoe charts, preference steers only borderline neighbors where adjacent
+    # sizes are plausible without altering mid-band body fits.
     pref_nudge_cm = 0.0
-    if chart_kind == "body":
+    if is_shoe:
+        if preference == "relaxed":
+            pref_nudge_cm = 0.25
+        elif preference == "snug":
+            pref_nudge_cm = -0.15
+    elif chart_kind == "body":
         if preference == "relaxed":
             pref_nudge_cm = 2.1
         elif preference == "snug":
             pref_nudge_cm = -1.6
 
-    # Determine once whether primary_target sits near enough to an edge/gap to consider preference
+    border_window_cm = 0.45 if is_shoe else 2.0
     plausible_count = sum(
-        1 for _, _, (lo, hi) in ordered_by_size if _distance_to_band(primary_target, lo, hi) <= 2.0
+        1
+        for _, _, (lo, hi) in ordered_by_size
+        if _distance_to_band(primary_target, lo, hi) <= border_window_cm
     )
 
     def score_entry(
@@ -401,7 +493,9 @@ def recommend_size(
                 weight = DIM_PRIORITY.get(dim, 0.25)
                 sec_penalty += _distance_to_band(targets_cm[dim], sb[0], sb[1]) * weight
 
-        use_pref = plausible_count > 1 and pref_nudge_cm != 0.0 and raw_dist <= 2.05
+        use_pref = (
+            plausible_count > 1 and pref_nudge_cm != 0.0 and raw_dist <= (border_window_cm + 0.05)
+        )
         effective_target = (
             primary_target + pref_nudge_cm + review_nudge
             if use_pref
@@ -490,9 +584,10 @@ def recommend_size(
         if sec_entries:
             sec_match_row = sec_entries[_single_row_match_index(sec_entries, targets_cm[dim])][1]
             if sec_match_row.size_label != best_row.size_label:
+                dim_title = dim.replace("_", " ").capitalize()
                 disagreements.append(
-                    f"{dim.capitalize()} leans toward {sec_match_row.size_label}; "
-                    f"chest drove the primary match ({best_row.size_label})."
+                    f"{dim_title} leans toward {sec_match_row.size_label}; "
+                    f"{primary_label} drove the primary match ({best_row.size_label})."
                 )
 
     if missing or between_sizes or disagreements:
@@ -519,7 +614,7 @@ def recommend_size(
         EvidenceRecord(
             source_type="measurement",
             summary=(
-                f"{primary_dim.capitalize()} entered as {entered_disp} {measurement_unit} "
+                f"{primary_label.capitalize()} entered as {entered_disp} {measurement_unit} "
                 f"({pref_label} fit)."
             ),
             value=round(provided[primary_dim], 1),
@@ -527,7 +622,7 @@ def recommend_size(
         ),
     ]
 
-    if chart_kind == "garment" and primary_dim in body_cm:
+    if chart_kind == "garment" and not is_shoe and primary_dim in body_cm:
         mid_cm = (best_bounds[0] + best_bounds[1]) / 2.0
         wearing_ease = round(mid_cm - body_cm[primary_dim], 1)
         chart_evidence.append(
@@ -535,7 +630,7 @@ def recommend_size(
                 source_type="measurement",
                 summary=(
                     f"Estimated wearing ease in {best_row.size_label}: "
-                    f"{wearing_ease:+.1f} cm at chest."
+                    f"{wearing_ease:+.1f} cm at {primary_label}."
                 ),
                 value=wearing_ease,
                 unit="cm",

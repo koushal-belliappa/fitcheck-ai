@@ -1,4 +1,4 @@
-"""Trousers category extension boundary (post-release)."""
+"""Trousers & bottoms category specification."""
 
 from dataclasses import dataclass
 
@@ -6,7 +6,11 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class TrousersCategoryExtension:
     category: str = "trousers"
-    supported: bool = False
+    supported: bool = True
     tryon_supported: bool = False
+    primary_dimension: str = "waist"
     required_dimensions: tuple[str, ...] = ("waist", "hip", "inseam")
-    note: str = "Trousers require waist/hip/inseam tables (planned extension)."
+    note: str = "Trousers match waist, hip, and inseam chart measurements."
+
+
+TROUSERS_CATEGORY = TrousersCategoryExtension()

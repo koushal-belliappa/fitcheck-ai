@@ -284,3 +284,76 @@ def test_results_stable_under_cm_in_conversion(chest_cm: float) -> None:
     )
     assert rec_cm.best_size is not None and rec_in.best_size is not None
     assert rec_cm.best_size.size_label == rec_in.best_size.size_label
+
+
+def test_dress_trousers_and_shoes_multi_category_matching() -> None:
+    dress_rows = [
+        ChartRowSpec(
+            "S", chest_min=84, chest_max=88, waist_min=66, waist_max=70, hip_min=90, hip_max=94
+        ),
+        ChartRowSpec(
+            "M", chest_min=89, chest_max=94, waist_min=71, waist_max=76, hip_min=95, hip_max=100
+        ),
+        ChartRowSpec(
+            "L", chest_min=95, chest_max=101, waist_min=77, waist_max=83, hip_min=101, hip_max=107
+        ),
+    ]
+    dress_rec = recommend_size(
+        brand="Atelier",
+        rows=dress_rows,
+        chart_kind="body",
+        chart_unit="cm",
+        measurement_basis="circumference",
+        measurements={"chest": 91, "waist": 73, "hip": 98},
+        measurement_unit="cm",
+        preference="regular",
+        category="dress",
+    )
+    assert dress_rec.status == "recommended"
+    assert dress_rec.best_size is not None and dress_rec.best_size.size_label == "M"
+
+    trouser_rows = [
+        ChartRowSpec(
+            "30",
+            waist_min=38,
+            waist_max=39.5,
+            hip_min=46,
+            hip_max=47.5,
+            inseam_min=78,
+            inseam_max=79,
+        ),
+        ChartRowSpec(
+            "32", waist_min=40, waist_max=42, hip_min=48, hip_max=50, inseam_min=79, inseam_max=80
+        ),
+    ]
+    trouser_rec = recommend_size(
+        brand="Tailor",
+        rows=trouser_rows,
+        chart_kind="garment",
+        chart_unit="cm",
+        measurement_basis="laid_flat",
+        measurements={"waist": 80, "hip": 94, "inseam": 79.5},
+        measurement_unit="cm",
+        preference="regular",
+        category="trousers",
+    )
+    assert trouser_rec.status == "recommended"
+    assert trouser_rec.best_size is not None and trouser_rec.best_size.size_label == "32"
+
+    shoe_rows = [
+        ChartRowSpec("US 8 / EU 41", foot_length_min=25.5, foot_length_max=26.0),
+        ChartRowSpec("US 9 / EU 42", foot_length_min=26.5, foot_length_max=27.0),
+    ]
+    shoe_rec = recommend_size(
+        brand="Stride",
+        rows=shoe_rows,
+        chart_kind="garment",
+        chart_unit="cm",
+        measurement_basis="circumference",
+        measurements={"foot_length": 26.8},
+        measurement_unit="cm",
+        preference="regular",
+        category="shoes",
+    )
+    assert shoe_rec.status == "recommended"
+    assert shoe_rec.best_size is not None and shoe_rec.best_size.size_label == "US 9 / EU 42"

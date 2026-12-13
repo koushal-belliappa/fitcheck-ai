@@ -52,6 +52,7 @@ def build_provider_registry(settings: Settings | None = None) -> ProviderRegistr
     review_extractors = {"mock": MockReviewSignalExtractor(), "rules": MockReviewSignalExtractor()}
     tryon_providers = {
         "mock": MockTryOnProvider(),
+        "local_composite": MockTryOnProvider(),
         "fashn": MockTryOnProvider(),
         "hosted-vton": MockTryOnProvider(),
         "unavailable": MockTryOnProvider(),

@@ -14,7 +14,10 @@ export type UnitSystem = "cm" | "in";
 export type FitPreference = "snug" | "regular" | "relaxed";
 export type ChartKind = "body" | "garment";
 export type MeasurementBasis = "circumference" | "laid_flat";
-export type MeasurementDim = "chest" | "shoulder" | "sleeve" | "length";
+export type MeasurementDim =
+  "chest" | "waist" | "hip" | "inseam" | "foot_length" | "shoulder" | "sleeve" | "length";
+export type ProductCategory =
+  "tshirt" | "top" | "shirt" | "dress" | "outerwear" | "shoes" | "trousers";
 export type ChartStatus = "ready" | "needs_chart" | "needs_confirmation" | "unsupported";
 export type TryOnState = "queued" | "processing" | "ready" | "failed" | "cancelled" | "expired";
 export type FeedbackOutcome = "too_small" | "just_right" | "too_large";
@@ -60,8 +63,16 @@ export interface SessionResponse {
 
 export interface ChartRowSpec {
   size_label: string;
-  chest_min: number | null;
-  chest_max: number | null;
+  chest_min?: number | null;
+  chest_max?: number | null;
+  waist_min?: number | null;
+  waist_max?: number | null;
+  hip_min?: number | null;
+  hip_max?: number | null;
+  inseam_min?: number | null;
+  inseam_max?: number | null;
+  foot_length_min?: number | null;
+  foot_length_max?: number | null;
   shoulder_min?: number | null;
   shoulder_max?: number | null;
   sleeve_min?: number | null;
@@ -109,6 +120,7 @@ export interface ConfirmChartRequest {
   unit: UnitSystem;
   measurement_basis: MeasurementBasis;
   source: "manual" | "screenshot_ocr" | "retailer_verified";
+  category?: ProductCategory;
   rows: ChartRowSpec[];
 }
 
@@ -248,9 +260,10 @@ export interface V1ApiClient {
   createManualProduct(input: {
     title: string;
     brand: string;
-    category?: "tshirt" | "top" | "shirt";
+    category?: ProductCategory;
     variant?: string;
   }): Promise<ProductSummary>;
+  uploadProductImage(productId: string, file: File): Promise<ProductSummary>;
   scanProductChart(productId: string, file: File): Promise<ChartDraftResponse>;
   confirmProductChart(productId: string, payload: ConfirmChartRequest): Promise<ProductSummary>;
   recommendSize(input: {
@@ -269,6 +282,7 @@ export interface V1ApiClient {
     fixture_id?: "happy" | "delayed" | "expired" | "failed";
     demo_override?: boolean;
     photo?: File | null;
+    garment_photo?: File | null;
   }): Promise<{ job_id: string; state: TryOnState }>;
   getTryOnJob(jobId: string): Promise<TryOnJobStatusResponse>;
   deleteTryOnJob(jobId: string): Promise<{ state: string }>;
@@ -326,7 +340,18 @@ function computeMockRecommendation(
     );
   }
 
-  const chestVal = input.measurements.chest;
+  const firstRow = chart.rows[0];
+  const primaryDim: MeasurementDim =
+    product.category === "shoes" ||
+    firstRow?.foot_length_min != null ||
+    firstRow?.foot_length_max != null
+      ? "foot_length"
+      : product.category === "trousers" ||
+          (firstRow?.waist_min != null && firstRow?.chest_min == null)
+        ? "waist"
+        : "chest";
+
+  const chestVal = input.measurements[primaryDim];
   if (typeof chestVal !== "number" || !Number.isFinite(chestVal) || chestVal <= 0) {
     return {
       id: recId,
@@ -343,8 +368,8 @@ function computeMockRecommendation(
       preference: input.preference,
       chart_evidence: [],
       review_evidence: [],
-      missing_fields: ["chest"],
-      next_action: `Enter your chest measurement to compare against the ${product.brand} chart.`,
+      missing_fields: [primaryDim],
+      next_action: `Enter your ${primaryDim.replace("_", " ")} measurement to compare against the ${product.brand} chart.`,
       tryon_eligible: false,
       feedback_outcome: null,
       feedback_area: null,
@@ -352,30 +377,35 @@ function computeMockRecommendation(
     };
   }
 
-  const basisFactor = chart.measurement_basis === "laid_flat" ? 2 : 1;
+  const isShoe = primaryDim === "foot_length" || product.category === "shoes";
+  const basisFactor = chart.measurement_basis === "laid_flat" && !isShoe ? 2 : 1;
   const rowsInCm = chart.rows
     .map((r) => {
-      const min = r.chest_min ?? r.chest_max ?? 0;
-      const max = r.chest_max ?? r.chest_min ?? 0;
+      const minRaw = r[`${primaryDim}_min`] ?? r[`${primaryDim}_max`] ?? 0;
+      const maxRaw = r[`${primaryDim}_max`] ?? r[`${primaryDim}_min`] ?? 0;
       return {
         row: r,
-        low: toCm(min * basisFactor, chart.unit),
-        high: toCm(max * basisFactor, chart.unit),
+        low: toCm(minRaw * basisFactor, chart.unit),
+        high: toCm(maxRaw * basisFactor, chart.unit),
       };
     })
     .sort((a, b) => (a.low + a.high) / 2 - (b.low + b.high) / 2);
 
   const easeCm =
-    chart.chart_kind === "garment"
+    chart.chart_kind === "garment" && !isShoe
       ? { snug: 2.5, regular: 6.5, relaxed: 11.5 }[input.preference]
       : 0;
   const targetCm = toCm(chestVal, input.unit) + easeCm;
-  const prefNudge =
-    chart.chart_kind === "body" ? { snug: -1.6, regular: 0, relaxed: 2.1 }[input.preference] : 0;
+  const prefNudge = isShoe
+    ? { snug: -0.15, regular: 0, relaxed: 0.25 }[input.preference]
+    : chart.chart_kind === "body"
+      ? { snug: -1.6, regular: 0, relaxed: 2.1 }[input.preference]
+      : 0;
 
   const minChart = rowsInCm[0]?.low ?? 0;
   const maxChart = rowsInCm[rowsInCm.length - 1]?.high ?? 0;
-  if (targetCm < minChart - 4 || targetCm > maxChart + 4) {
+  const outsideTol = isShoe ? 1.8 : 4;
+  if (targetCm < minChart - outsideTol || targetCm > maxChart + outsideTol) {
     const out = recsFixture.outside_chart as RecommendationResponse;
     return {
       ...out,
@@ -384,11 +414,11 @@ function computeMockRecommendation(
       product_title: product.title,
       brand: product.brand,
       is_sample: product.is_sample,
-      measurements_used: { chest: chestVal },
+      measurements_used: { [primaryDim]: chestVal },
       unit: input.unit,
       preference: input.preference,
       next_action:
-        targetCm > maxChart + 4
+        targetCm > maxChart + outsideTol
           ? `${fmtNum(chestVal)} ${input.unit} exceeds the largest listed size (${fmtNum(fromCm(maxChart, input.unit))} ${input.unit}). Verify your unit or check extended sizes.`
           : `${fmtNum(chestVal)} ${input.unit} is below the smallest listed size (${fmtNum(fromCm(minChart, input.unit))} ${input.unit}). Verify your unit or check smaller sizes.`,
       created_at: now,
@@ -1014,7 +1044,7 @@ class MockV1ApiClient implements V1ApiClient {
   async createManualProduct(input: {
     title: string;
     brand: string;
-    category?: "tshirt" | "top" | "shirt";
+    category?: ProductCategory;
     variant?: string;
   }): Promise<ProductSummary> {
     if (!input.title.trim() || !input.brand.trim()) {
@@ -1028,21 +1058,43 @@ class MockV1ApiClient implements V1ApiClient {
       );
     }
     const id = `prod-${Math.random().toString(36).slice(2, 9)}`;
+    const cat = input.category ?? "tshirt";
+    const defaultReq: MeasurementDim[] =
+      cat === "shoes"
+        ? ["foot_length"]
+        : cat === "trousers"
+          ? ["waist", "hip", "inseam"]
+          : cat === "dress"
+            ? ["chest", "waist", "hip", "length"]
+            : ["chest"];
     const item: ProductSummary = {
       product_id: id,
       title: input.title.trim(),
       brand: input.brand.trim(),
       variant: input.variant?.trim() || "Standard",
+      category: cat,
       image_url: null,
       chart_status: "needs_chart",
-      required_measurements: ["chest"],
+      required_measurements: defaultReq,
       source_kind: "manual",
-      tryon_supported: false,
+      tryon_supported: ["tshirt", "top", "shirt", "dress", "outerwear"].includes(cat),
       is_sample: false,
       chart_preview: null,
     };
     this.products.set(id, item);
     return item;
+  }
+
+  async uploadProductImage(productId: string, file: File): Promise<ProductSummary> {
+    const product = this.products.get(productId);
+    if (!product) {
+      throw new V1ApiError({ code: "PRODUCT_NOT_FOUND", message: "Product not found." }, 404);
+    }
+    const url =
+      typeof URL.createObjectURL === "function" ? URL.createObjectURL(file) : product.image_url;
+    const updated: ProductSummary = { ...product, image_url: url ?? "/brand/sample-dress.svg" };
+    this.products.set(productId, updated);
+    return updated;
   }
 
   async scanProductChart(productId: string, file: File): Promise<ChartDraftResponse> {
@@ -1081,6 +1133,7 @@ class MockV1ApiClient implements V1ApiClient {
     }
     const updated: ProductSummary = {
       ...product,
+      category: payload.category ?? product.category,
       chart_status: "ready",
       source_kind: payload.source === "screenshot_ocr" ? "screenshot_ocr" : "manual",
       chart_preview: {
@@ -1141,6 +1194,7 @@ class MockV1ApiClient implements V1ApiClient {
     fixture_id?: "happy" | "delayed" | "expired" | "failed";
     demo_override?: boolean;
     photo?: File | null;
+    garment_photo?: File | null;
   }): Promise<{ job_id: string; state: TryOnState }> {
     const existing = this.idempotency.get(input.idempotency_key);
     if (existing) {
@@ -1681,13 +1735,23 @@ class LiveV1ApiClient implements V1ApiClient {
   createManualProduct(input: {
     title: string;
     brand: string;
-    category?: "tshirt" | "top" | "shirt";
+    category?: ProductCategory;
     variant?: string;
   }): Promise<ProductSummary> {
     return this.request<ProductSummary>("/products/manual", {
       method: "POST",
       needsCsrf: true,
       body: JSON.stringify(input),
+    });
+  }
+
+  uploadProductImage(productId: string, file: File): Promise<ProductSummary> {
+    const form = new FormData();
+    form.append("image", file);
+    return this.request<ProductSummary>(`/products/${encodeURIComponent(productId)}/image`, {
+      method: "POST",
+      needsCsrf: true,
+      body: form,
     });
   }
 
@@ -1761,6 +1825,7 @@ class LiveV1ApiClient implements V1ApiClient {
     fixture_id?: "happy" | "delayed" | "expired" | "failed";
     demo_override?: boolean;
     photo?: File | null;
+    garment_photo?: File | null;
   }): Promise<{ job_id: string; state: TryOnState }> {
     const form = new FormData();
     form.append("recommendation_id", input.recommendation_id);
@@ -1768,6 +1833,7 @@ class LiveV1ApiClient implements V1ApiClient {
     if (input.fixture_id) form.append("fixture_id", input.fixture_id);
     if (input.demo_override) form.append("demo_override", "true");
     if (input.photo) form.append("photo", input.photo);
+    if (input.garment_photo) form.append("garment_photo", input.garment_photo);
     return this.request<{ job_id: string; state: TryOnState }>("/tryon/jobs", {
       method: "POST",
       needsCsrf: true,

@@ -224,4 +224,60 @@ describe("AppHomePage end-to-end flows", () => {
     });
     expect(spy).toHaveBeenCalledTimes(2);
   });
+
+  it("supports creating a Dress or Shoes garment, entering category dimensions, and live dress try-on upload", async () => {
+    const capSpy = vi.spyOn(v1Api, "getTryOnCapabilities").mockResolvedValue({
+      mode: "live",
+      provider_name: "FitCheck Studio Preview (Garment & Dress Overlay)",
+      consent_version: "2026-12-v1",
+      retention_summary: "Auto-deleted within 1 hour.",
+      accepted_file_limits: {
+        max_bytes: 8 * 1024 * 1024,
+        min_width: 512,
+        min_height: 768,
+        mime_types: ["image/jpeg", "image/png", "image/webp"],
+      },
+    });
+
+    renderWorkspace("/app?sample=sample-tee-a");
+    await screen.findByText(/Sample Tee A — Evergreen Cotton Crew/);
+
+    // Switch to manual entry and create a Dress
+    fireEvent.click(screen.getByRole("button", { name: /Or add a garment without a URL/i }));
+    fireEvent.change(screen.getByLabelText("Brand"), { target: { value: "Verdant" } });
+    fireEvent.change(screen.getByLabelText("Garment title"), {
+      target: { value: "Midi Wrap Dress" },
+    });
+    fireEvent.change(screen.getByLabelText("Category"), { target: { value: "dress" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Midi Wrap Dress")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Confirm chart & continue/i }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Bust \/ Chest circumference/i)).toBeInTheDocument();
+      expect(screen.getByLabelText(/Waist circumference/i)).toBeInTheDocument();
+      expect(screen.getByLabelText(/Hip circumference/i)).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText(/Bust \/ Chest circumference/i), {
+      target: { value: "91" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Calculate my size" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("recommended-size-badge")).toHaveTextContent("M");
+      expect(screen.getAllByText(/89–94 cm chest/).length).toBeGreaterThan(0);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /See it on me/i }));
+    await waitFor(() => {
+      expect(screen.getByLabelText("Upload your front-facing photo")).toBeInTheDocument();
+      expect(screen.getByLabelText("Upload dress or garment photo")).toBeInTheDocument();
+    });
+
+    capSpy.mockRestore();
+  });
 });

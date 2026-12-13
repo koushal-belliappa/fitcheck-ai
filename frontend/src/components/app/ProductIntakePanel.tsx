@@ -5,6 +5,8 @@ import {
   type ChartKind,
   type ChartRowSpec,
   type MeasurementBasis,
+  type MeasurementDim,
+  type ProductCategory,
   type ProductSummary,
   type UnitSystem,
 } from "../../lib/v1Api";
@@ -17,11 +19,116 @@ export interface ProductIntakePanelProps {
   onError: (message: string | null) => void;
 }
 
+const CATEGORY_OPTIONS: Array<{ value: ProductCategory; label: string }> = [
+  { value: "tshirt", label: "T-shirt / Tee" },
+  { value: "top", label: "Top / Knit" },
+  { value: "shirt", label: "Shirt / Blouse" },
+  { value: "dress", label: "Dress / Gown" },
+  { value: "outerwear", label: "Jacket / Coat" },
+  { value: "trousers", label: "Trousers / Skirt" },
+  { value: "shoes", label: "Shoes / Footwear" },
+];
+
 const DEFAULT_EDITABLE_ROWS: ChartRowSpec[] = [
   { size_label: "S", chest_min: 92, chest_max: 96 },
   { size_label: "M", chest_min: 97, chest_max: 101 },
   { size_label: "L", chest_min: 102, chest_max: 106 },
 ];
+
+function starterRowsForCategory(cat: ProductCategory): ChartRowSpec[] {
+  if (cat === "shoes") {
+    return [
+      { size_label: "US 7 / EU 40", foot_length_min: 24.5, foot_length_max: 25 },
+      { size_label: "US 8 / EU 41", foot_length_min: 25.5, foot_length_max: 26 },
+      { size_label: "US 9 / EU 42", foot_length_min: 26.5, foot_length_max: 27 },
+    ];
+  }
+  if (cat === "trousers") {
+    return [
+      {
+        size_label: "30 / S",
+        waist_min: 76,
+        waist_max: 79,
+        hip_min: 92,
+        hip_max: 95,
+        inseam_min: 78,
+        inseam_max: 79,
+      },
+      {
+        size_label: "32 / M",
+        waist_min: 80,
+        waist_max: 84,
+        hip_min: 96,
+        hip_max: 100,
+        inseam_min: 79,
+        inseam_max: 80,
+      },
+      {
+        size_label: "34 / L",
+        waist_min: 85,
+        waist_max: 89,
+        hip_min: 101,
+        hip_max: 105,
+        inseam_min: 80,
+        inseam_max: 81,
+      },
+    ];
+  }
+  if (cat === "dress") {
+    return [
+      {
+        size_label: "S",
+        chest_min: 84,
+        chest_max: 88,
+        waist_min: 66,
+        waist_max: 70,
+        hip_min: 90,
+        hip_max: 94,
+      },
+      {
+        size_label: "M",
+        chest_min: 89,
+        chest_max: 94,
+        waist_min: 71,
+        waist_max: 76,
+        hip_min: 95,
+        hip_max: 100,
+      },
+      {
+        size_label: "L",
+        chest_min: 95,
+        chest_max: 101,
+        waist_min: 77,
+        waist_max: 83,
+        hip_min: 101,
+        hip_max: 107,
+      },
+    ];
+  }
+  return DEFAULT_EDITABLE_ROWS;
+}
+
+const DIM_COLUMN_ORDER: MeasurementDim[] = [
+  "chest",
+  "waist",
+  "hip",
+  "inseam",
+  "foot_length",
+  "shoulder",
+  "sleeve",
+  "length",
+];
+
+const DIM_SHORT_LABEL: Record<MeasurementDim, string> = {
+  chest: "Chest/Bust",
+  waist: "Waist",
+  hip: "Hip",
+  inseam: "Inseam",
+  foot_length: "Foot length",
+  shoulder: "Shoulder",
+  sleeve: "Sleeve",
+  length: "Length",
+};
 
 export function ProductIntakePanel({
   urlValue,
@@ -34,16 +141,37 @@ export function ProductIntakePanel({
   const [showManualCreate, setShowManualCreate] = useState(false);
   const [manualTitle, setManualTitle] = useState("");
   const [manualBrand, setManualBrand] = useState("");
+  const [manualCategory, setManualCategory] = useState<ProductCategory>("tshirt");
   const [manualVariant, setManualVariant] = useState("Evergreen");
 
   const [editingChart, setEditingChart] = useState(false);
+  const [editCategory, setEditCategory] = useState<ProductCategory>("tshirt");
   const [scanning, setScanning] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [scanWarnings, setScanWarnings] = useState<string[]>([]);
   const [chartKind, setChartKind] = useState<ChartKind>("garment");
   const [chartUnit, setChartUnit] = useState<UnitSystem>("cm");
   const [basis, setBasis] = useState<MeasurementBasis>("laid_flat");
   const [rows, setRows] = useState<ChartRowSpec[]>(DEFAULT_EDITABLE_ROWS);
   const [confirming, setConfirming] = useState(false);
+
+  const syncEditorForProduct = (p: ProductSummary) => {
+    const cat = (p.category as ProductCategory | undefined) ?? "tshirt";
+    setEditCategory(cat);
+    if (p.chart_preview) {
+      setChartKind(p.chart_preview.chart_kind);
+      setChartUnit(p.chart_preview.unit);
+      setBasis(p.chart_preview.measurement_basis);
+      setRows(p.chart_preview.rows);
+    } else {
+      setChartKind(cat === "tshirt" || cat === "top" || cat === "shirt" ? "garment" : "body");
+      setChartUnit("cm");
+      setBasis(
+        cat === "tshirt" || cat === "top" || cat === "shirt" ? "laid_flat" : "circumference"
+      );
+      setRows(starterRowsForCategory(cat));
+    }
+  };
 
   const handleResolveUrl = async (event: FormEvent) => {
     event.preventDefault();
@@ -57,12 +185,7 @@ export function ProductIntakePanel({
     try {
       const resolved = await v1Api.resolveProduct(urlValue.trim());
       onProductReady(resolved);
-      if (resolved.chart_preview) {
-        setChartKind(resolved.chart_preview.chart_kind);
-        setChartUnit(resolved.chart_preview.unit);
-        setBasis(resolved.chart_preview.measurement_basis);
-        setRows(resolved.chart_preview.rows);
-      }
+      syncEditorForProduct(resolved);
       setEditingChart(resolved.chart_status !== "ready");
     } catch (err) {
       onError(err instanceof Error ? err.message : "Could not resolve product URL.");
@@ -104,10 +227,11 @@ export function ProductIntakePanel({
       const created = await v1Api.createManualProduct({
         title: manualTitle,
         brand: manualBrand,
-        category: "tshirt",
+        category: manualCategory,
         variant: manualVariant,
       });
       onProductReady(created);
+      syncEditorForProduct(created);
       setShowManualCreate(false);
       setEditingChart(true);
     } catch (err) {
@@ -143,6 +267,21 @@ export function ProductIntakePanel({
     }
   };
 
+  const handleProductPhotoUpload = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file || !product) return;
+    setUploadingPhoto(true);
+    onError(null);
+    try {
+      const updated = await v1Api.uploadProductImage(product.product_id, file);
+      onProductReady(updated);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Could not upload garment photo.");
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
   const handleConfirmChart = async () => {
     if (!product) return;
     setConfirming(true);
@@ -153,6 +292,7 @@ export function ProductIntakePanel({
         unit: chartUnit,
         measurement_basis: basis,
         source: scanWarnings.length > 0 ? "screenshot_ocr" : "manual",
+        category: editCategory,
         rows,
       });
       onProductReady(updated);
@@ -261,7 +401,24 @@ export function ProductIntakePanel({
               className="mt-1 h-[44px] w-full min-w-0 rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[14px]"
             />
           </div>
-          <div className="min-w-0 sm:col-span-2">
+          <div className="min-w-0">
+            <label htmlFor="manual-category" className="block text-[13px] font-semibold">
+              Category
+            </label>
+            <select
+              id="manual-category"
+              value={manualCategory}
+              onChange={(e) => setManualCategory(e.target.value as ProductCategory)}
+              className="mt-1 h-[44px] w-full rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[14px]"
+            >
+              {CATEGORY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="min-w-0">
             <label htmlFor="manual-variant" className="block text-[13px] font-semibold">
               Color / variant
             </label>
@@ -288,46 +445,82 @@ export function ProductIntakePanel({
       {product && (
         <div className="mt-5 rounded-[14px] border border-[var(--line)] bg-[var(--paper)] p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                {product.is_sample && (
-                  <span className="rounded-[6px] bg-[var(--marigold)] px-2 py-0.5 text-[11px] font-bold text-[var(--marigold-ink)] uppercase">
-                    SAMPLE
+            <div className="flex items-start gap-3">
+              {product.image_url && (
+                <img
+                  src={product.image_url}
+                  alt={product.title}
+                  width={56}
+                  height={72}
+                  className="h-[72px] w-[56px] shrink-0 rounded-[8px] border border-[var(--line)] bg-[var(--surface)] object-cover"
+                />
+              )}
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {product.is_sample && (
+                    <span className="rounded-[6px] bg-[var(--marigold)] px-2 py-0.5 text-[11px] font-bold text-[var(--marigold-ink)] uppercase">
+                      SAMPLE
+                    </span>
+                  )}
+                  <span className="rounded-[6px] border border-[var(--line)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-semibold uppercase text-[var(--muted)]">
+                    {(product.category ?? "tshirt").replace("_", " ")}
                   </span>
-                )}
-                <span className="text-[13px] font-semibold text-[var(--muted)]">
-                  {product.brand} · {product.variant}
-                </span>
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${
-                    product.chart_status === "ready"
-                      ? "bg-[var(--mist)] text-[var(--forest)]"
-                      : "bg-[var(--warn-bg)] text-[var(--warn-text)]"
-                  }`}
-                >
-                  {product.chart_status === "ready"
-                    ? "Chart ready"
-                    : product.chart_status === "needs_confirmation"
-                      ? "Confirm chart units & basis"
-                      : "Needs chart"}
-                </span>
+                  <span className="text-[13px] font-semibold text-[var(--muted)]">
+                    {product.brand} · {product.variant}
+                  </span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${
+                      product.chart_status === "ready"
+                        ? "bg-[var(--mist)] text-[var(--forest)]"
+                        : "bg-[var(--warn-bg)] text-[var(--warn-text)]"
+                    }`}
+                  >
+                    {product.chart_status === "ready"
+                      ? "Chart ready"
+                      : product.chart_status === "needs_confirmation"
+                        ? "Confirm chart units & basis"
+                        : "Needs chart"}
+                  </span>
+                </div>
+                <h3 className="mt-1 text-[18px] font-bold text-[var(--ink)]">{product.title}</h3>
+                <p className="text-[13px] text-[var(--muted)]">
+                  Source: {product.source_kind.replace("_", " ")} · Measurements needed:{" "}
+                  {product.required_measurements.map((d) => d.replace("_", " ")).join(", ")}
+                </p>
               </div>
-              <h3 className="mt-1 text-[18px] font-bold text-[var(--ink)]">{product.title}</h3>
-              <p className="text-[13px] text-[var(--muted)]">
-                Source: {product.source_kind.replace("_", " ")} · Measurements needed:{" "}
-                {product.required_measurements.join(", ")}
-              </p>
             </div>
 
-            {!product.is_sample && product.chart_status === "ready" && (
-              <button
-                type="button"
-                onClick={() => setEditingChart((v) => !v)}
-                className="inline-flex min-h-[44px] cursor-pointer items-center rounded-[10px] border border-[var(--line)] bg-[var(--surface)] px-3 text-[13px] font-semibold"
-              >
-                {editingChart ? "Hide chart editor" : "Edit chart"}
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {!product.is_sample && product.tryon_supported && (
+                <label className="inline-flex min-h-[40px] cursor-pointer items-center rounded-[10px] border border-[var(--line)] bg-[var(--surface)] px-3 text-[12px] font-semibold hover:bg-[var(--mist)]">
+                  <span>
+                    {uploadingPhoto
+                      ? "Uploading…"
+                      : product.image_url
+                        ? "Replace item photo"
+                        : "Upload item photo"}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleProductPhotoUpload}
+                    className="sr-only"
+                  />
+                </label>
+              )}
+              {!product.is_sample && product.chart_status === "ready" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    syncEditorForProduct(product);
+                    setEditingChart((v) => !v);
+                  }}
+                  className="inline-flex min-h-[44px] cursor-pointer items-center rounded-[10px] border border-[var(--line)] bg-[var(--surface)] px-3 text-[13px] font-semibold"
+                >
+                  {editingChart ? "Hide chart editor" : "Edit chart"}
+                </button>
+              )}
+            </div>
           </div>
 
           {product.chart_preview && product.chart_preview.rows.length > 0 && !editingChart && (
@@ -346,78 +539,61 @@ export function ProductIntakePanel({
                 </span>
               </div>
               <div className="mt-2 overflow-x-auto">
-                <table className="w-full border-collapse text-left text-[13px]">
-                  <thead>
-                    <tr className="border-b border-[var(--line)] text-[var(--muted)]">
-                      <th className="py-1.5 pr-3">Size</th>
-                      <th className="py-1.5 pr-3">Chest ({product.chart_preview.unit})</th>
-                      {product.chart_preview.rows.some((r) => r.sleeve_min != null) && (
-                        <th className="py-1.5 pr-3">Sleeve ({product.chart_preview.unit})</th>
-                      )}
-                      {product.chart_preview.rows.some((r) => r.shoulder_min != null) && (
-                        <th className="py-1.5 pr-3">Shoulder ({product.chart_preview.unit})</th>
-                      )}
-                      {product.chart_preview.rows.some((r) => r.length_min != null) && (
-                        <th className="py-1.5 pr-3">Length ({product.chart_preview.unit})</th>
-                      )}
-                      {product.stock_by_size && <th className="py-1.5">Availability</th>}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {product.chart_preview.rows.map((row) => {
-                      const inStock = product.stock_by_size?.[row.size_label];
-                      const showSleeve = product.chart_preview?.rows.some(
-                        (r) => r.sleeve_min != null
-                      );
-                      const showShoulder = product.chart_preview?.rows.some(
-                        (r) => r.shoulder_min != null
-                      );
-                      const showLength = product.chart_preview?.rows.some(
-                        (r) => r.length_min != null
-                      );
-                      return (
-                        <tr key={row.size_label} className="border-b border-[var(--line)]">
-                          <td className="py-1.5 pr-3 font-bold text-[var(--ink)]">
-                            {row.size_label}
-                          </td>
-                          <td className="tabular-nums py-1.5 pr-3">
-                            {row.chest_min ?? "?"}–{row.chest_max ?? "?"}
-                          </td>
-                          {showSleeve && (
-                            <td className="tabular-nums py-1.5 pr-3">
-                              {row.sleeve_min != null
-                                ? `${row.sleeve_min}–${row.sleeve_max ?? row.sleeve_min}`
-                                : "—"}
-                            </td>
-                          )}
-                          {showShoulder && (
-                            <td className="tabular-nums py-1.5 pr-3">
-                              {row.shoulder_min != null
-                                ? `${row.shoulder_min}–${row.shoulder_max ?? row.shoulder_min}`
-                                : "—"}
-                            </td>
-                          )}
-                          {showLength && (
-                            <td className="tabular-nums py-1.5 pr-3">
-                              {row.length_min != null
-                                ? `${row.length_min}–${row.length_max ?? row.length_min}`
-                                : "—"}
-                            </td>
-                          )}
-                          {product.stock_by_size && (
-                            <td className="py-1.5 text-[12px] text-[var(--muted)]">
-                              {inStock === false
-                                ? "Out of stock"
-                                : inStock === true
-                                  ? "In stock"
-                                  : "Unknown"}
-                            </td>
-                          )}
+                {(() => {
+                  const previewRows = product.chart_preview!.rows;
+                  const visibleDims = DIM_COLUMN_ORDER.filter((dim) =>
+                    previewRows.some((r) => r[`${dim}_min`] != null || r[`${dim}_max`] != null)
+                  );
+                  return (
+                    <table className="w-full border-collapse text-left text-[13px]">
+                      <thead>
+                        <tr className="border-b border-[var(--line)] text-[var(--muted)]">
+                          <th className="py-1.5 pr-3">Size</th>
+                          {visibleDims.map((dim) => (
+                            <th key={dim} className="py-1.5 pr-3">
+                              {DIM_SHORT_LABEL[dim]} ({product.chart_preview!.unit})
+                            </th>
+                          ))}
+                          {product.stock_by_size && <th className="py-1.5">Availability</th>}
                         </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                      </thead>
+                      <tbody>
+                        {previewRows.map((row) => {
+                          const inStock = product.stock_by_size?.[row.size_label];
+                          return (
+                            <tr key={row.size_label} className="border-b border-[var(--line)]">
+                              <td className="py-1.5 pr-3 font-bold text-[var(--ink)]">
+                                {row.size_label}
+                              </td>
+                              {visibleDims.map((dim) => {
+                                const minV = row[`${dim}_min`];
+                                const maxV = row[`${dim}_max`];
+                                return (
+                                  <td key={dim} className="tabular-nums py-1.5 pr-3">
+                                    {minV != null
+                                      ? maxV != null && maxV !== minV
+                                        ? `${minV}–${maxV}`
+                                        : `${minV}`
+                                      : "—"}
+                                  </td>
+                                );
+                              })}
+                              {product.stock_by_size && (
+                                <td className="py-1.5 text-[12px] text-[var(--muted)]">
+                                  {inStock === false
+                                    ? "Out of stock"
+                                    : inStock === true
+                                      ? "In stock"
+                                      : "Unknown"}
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  );
+                })()}
               </div>
             </div>
           )}
@@ -448,8 +624,45 @@ export function ProductIntakePanel({
                 </div>
               )}
 
-              {/* Explicit chart verification selectors: units, basis, body vs garment */}
-              <div className="mt-4 grid gap-3 sm:grid-cols-3">
+              {/* Explicit chart verification selectors: category, units, basis, body vs garment */}
+              <div className="mt-4 grid gap-3 sm:grid-cols-4">
+                <div>
+                  <label
+                    htmlFor="chart-category-select"
+                    className="block text-[12px] font-bold uppercase text-[var(--muted)]"
+                  >
+                    Category
+                  </label>
+                  <select
+                    id="chart-category-select"
+                    value={editCategory}
+                    onChange={(e) => {
+                      const nextCat = e.target.value as ProductCategory;
+                      setEditCategory(nextCat);
+                      if (product.chart_status !== "ready") {
+                        setRows(starterRowsForCategory(nextCat));
+                        setChartKind(
+                          nextCat === "tshirt" || nextCat === "top" || nextCat === "shirt"
+                            ? "garment"
+                            : "body"
+                        );
+                        setBasis(
+                          nextCat === "tshirt" || nextCat === "top" || nextCat === "shirt"
+                            ? "laid_flat"
+                            : "circumference"
+                        );
+                      }
+                    }}
+                    className="mt-1 h-[44px] w-full rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[14px]"
+                  >
+                    {CATEGORY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 <div>
                   <label
                     htmlFor="chart-kind-select"
@@ -473,7 +686,7 @@ export function ProductIntakePanel({
                     htmlFor="chart-basis-select"
                     className="block text-[12px] font-bold uppercase text-[var(--muted)]"
                   >
-                    Chest measurement basis
+                    Measurement basis
                   </label>
                   <select
                     id="chart-basis-select"
@@ -506,83 +719,149 @@ export function ProductIntakePanel({
               </div>
 
               {/* Editable chart rows */}
-              <div className="mt-4 overflow-x-auto">
-                <table className="w-full border-collapse text-left text-[13px]">
-                  <thead>
-                    <tr className="border-b border-[var(--line)] text-[var(--muted)]">
-                      <th className="py-2 pr-2">Size</th>
-                      <th className="py-2 pr-2">Chest min ({chartUnit})</th>
-                      <th className="py-2">Chest max ({chartUnit})</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((row, idx) => (
-                      <tr key={idx} className="border-b border-[var(--line)]">
-                        <td className="py-1.5 pr-2">
-                          <input
-                            aria-label={`Size label row ${idx + 1}`}
-                            value={row.size_label}
-                            onChange={(e) => {
-                              const next = [...rows];
-                              next[idx] = { ...row, size_label: e.target.value };
-                              setRows(next);
-                            }}
-                            className="h-[40px] w-20 rounded-[8px] border border-[var(--field-border)] bg-[var(--surface)] px-2 font-bold"
-                          />
-                        </td>
-                        <td className="py-1.5 pr-2">
-                          <input
-                            type="number"
-                            step="0.5"
-                            aria-label={`${row.size_label} minimum chest`}
-                            value={row.chest_min ?? ""}
-                            onChange={(e) => {
-                              const next = [...rows];
-                              next[idx] = { ...row, chest_min: Number(e.target.value) };
-                              setRows(next);
-                            }}
-                            className="tabular-nums h-[40px] w-24 rounded-[8px] border border-[var(--field-border)] bg-[var(--surface)] px-2"
-                          />
-                        </td>
-                        <td className="py-1.5">
-                          <input
-                            type="number"
-                            step="0.5"
-                            aria-label={`${row.size_label} maximum chest`}
-                            value={row.chest_max ?? ""}
-                            onChange={(e) => {
-                              const next = [...rows];
-                              next[idx] = { ...row, chest_max: Number(e.target.value) };
-                              setRows(next);
-                            }}
-                            className="tabular-nums h-[40px] w-24 rounded-[8px] border border-[var(--field-border)] bg-[var(--surface)] px-2"
-                          />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              {(() => {
+                const activeDim: MeasurementDim =
+                  editCategory === "shoes"
+                    ? "foot_length"
+                    : editCategory === "trousers"
+                      ? "waist"
+                      : "chest";
+                const minKey = `${activeDim}_min` as keyof ChartRowSpec;
+                const maxKey = `${activeDim}_max` as keyof ChartRowSpec;
+                const activeLabel = DIM_SHORT_LABEL[activeDim];
+                const extraDims: MeasurementDim[] =
+                  editCategory === "dress"
+                    ? ["waist", "hip"]
+                    : editCategory === "trousers"
+                      ? ["hip", "inseam"]
+                      : [];
+                return (
+                  <>
+                    <div className="mt-4 overflow-x-auto">
+                      <table className="w-full border-collapse text-left text-[13px]">
+                        <thead>
+                          <tr className="border-b border-[var(--line)] text-[var(--muted)]">
+                            <th className="py-2 pr-2">Size</th>
+                            <th className="py-2 pr-2">
+                              {activeLabel} min ({chartUnit})
+                            </th>
+                            <th className="py-2 pr-2">
+                              {activeLabel} max ({chartUnit})
+                            </th>
+                            {extraDims.map((ed) => (
+                              <th key={ed} className="py-2 pr-2">
+                                {DIM_SHORT_LABEL[ed]} ({chartUnit})
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {rows.map((row, idx) => (
+                            <tr key={idx} className="border-b border-[var(--line)]">
+                              <td className="py-1.5 pr-2">
+                                <input
+                                  aria-label={`Size label row ${idx + 1}`}
+                                  value={row.size_label}
+                                  onChange={(e) => {
+                                    const next = [...rows];
+                                    next[idx] = { ...row, size_label: e.target.value };
+                                    setRows(next);
+                                  }}
+                                  className="h-[40px] w-24 rounded-[8px] border border-[var(--field-border)] bg-[var(--surface)] px-2 font-bold"
+                                />
+                              </td>
+                              <td className="py-1.5 pr-2">
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  aria-label={`${row.size_label} minimum ${activeLabel.toLowerCase()}`}
+                                  value={(row[minKey] as number | null | undefined) ?? ""}
+                                  onChange={(e) => {
+                                    const next = [...rows];
+                                    const v = e.target.value === "" ? null : Number(e.target.value);
+                                    next[idx] = { ...row, [minKey]: v };
+                                    setRows(next);
+                                  }}
+                                  className="tabular-nums h-[40px] w-24 rounded-[8px] border border-[var(--field-border)] bg-[var(--surface)] px-2"
+                                />
+                              </td>
+                              <td className="py-1.5 pr-2">
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  aria-label={`${row.size_label} maximum ${activeLabel.toLowerCase()}`}
+                                  value={(row[maxKey] as number | null | undefined) ?? ""}
+                                  onChange={(e) => {
+                                    const next = [...rows];
+                                    const v = e.target.value === "" ? null : Number(e.target.value);
+                                    next[idx] = { ...row, [maxKey]: v };
+                                    setRows(next);
+                                  }}
+                                  className="tabular-nums h-[40px] w-24 rounded-[8px] border border-[var(--field-border)] bg-[var(--surface)] px-2"
+                                />
+                              </td>
+                              {extraDims.map((ed) => {
+                                const eMinKey = `${ed}_min` as keyof ChartRowSpec;
+                                const eMaxKey = `${ed}_max` as keyof ChartRowSpec;
+                                return (
+                                  <td key={ed} className="py-1.5 pr-2">
+                                    <input
+                                      type="number"
+                                      step="0.5"
+                                      aria-label={`${row.size_label} ${DIM_SHORT_LABEL[ed].toLowerCase()}`}
+                                      value={(row[eMinKey] as number | null | undefined) ?? ""}
+                                      onChange={(e) => {
+                                        const next = [...rows];
+                                        const v =
+                                          e.target.value === "" ? null : Number(e.target.value);
+                                        next[idx] = { ...row, [eMinKey]: v, [eMaxKey]: v };
+                                        setRows(next);
+                                      }}
+                                      placeholder="opt."
+                                      className="tabular-nums h-[40px] w-20 rounded-[8px] border border-[var(--field-border)] bg-[var(--surface)] px-2"
+                                    />
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
 
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setRows((prev) => [...prev, { size_label: "XL", chest_min: 57, chest_max: 59 }])
-                  }
-                  className="inline-flex min-h-[44px] cursor-pointer items-center rounded-[10px] border border-[var(--line)] bg-[var(--surface)] px-3 text-[13px] font-semibold"
-                >
-                  + Add size row
-                </button>
-                <button
-                  type="button"
-                  disabled={confirming}
-                  onClick={handleConfirmChart}
-                  className="inline-flex h-[48px] cursor-pointer items-center rounded-[12px] bg-[var(--forest)] px-5 text-[14px] font-semibold text-[var(--forest-ink)] hover:bg-[var(--forest-hover)]"
-                >
-                  {confirming ? "Saving chart…" : "Confirm chart & continue"}
-                </button>
-              </div>
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRows((prev) => [
+                            ...prev,
+                            editCategory === "shoes"
+                              ? {
+                                  size_label: "US 10",
+                                  foot_length_min: 27.5,
+                                  foot_length_max: 28,
+                                }
+                              : editCategory === "trousers"
+                                ? { size_label: "XL", waist_min: 90, waist_max: 94 }
+                                : { size_label: "XL", chest_min: 107, chest_max: 112 },
+                          ])
+                        }
+                        className="inline-flex min-h-[44px] cursor-pointer items-center rounded-[10px] border border-[var(--line)] bg-[var(--surface)] px-3 text-[13px] font-semibold"
+                      >
+                        + Add size row
+                      </button>
+                      <button
+                        type="button"
+                        disabled={confirming}
+                        onClick={handleConfirmChart}
+                        className="inline-flex h-[48px] cursor-pointer items-center rounded-[12px] bg-[var(--forest)] px-5 text-[14px] font-semibold text-[var(--forest-ink)] hover:bg-[var(--forest-hover)]"
+                      >
+                        {confirming ? "Saving chart…" : "Confirm chart & continue"}
+                      </button>
+                    </div>
+                  </>
+                );
+              })()}
             </div>
           )}
         </div>

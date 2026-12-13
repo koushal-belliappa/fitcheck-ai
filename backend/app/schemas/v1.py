@@ -77,15 +77,23 @@ class ChangePasswordRequest(BaseModel):
 
 
 class ChartRowSchema(BaseModel):
-    size_label: str = Field(min_length=1, max_length=16)
-    chest_min: float | None = Field(default=None, ge=20, le=220)
-    chest_max: float | None = Field(default=None, ge=20, le=220)
-    shoulder_min: float | None = Field(default=None, ge=15, le=90)
-    shoulder_max: float | None = Field(default=None, ge=15, le=90)
-    sleeve_min: float | None = Field(default=None, ge=10, le=120)
-    sleeve_max: float | None = Field(default=None, ge=10, le=120)
-    length_min: float | None = Field(default=None, ge=20, le=160)
-    length_max: float | None = Field(default=None, ge=20, le=160)
+    size_label: str = Field(min_length=1, max_length=24)
+    chest_min: float | None = Field(default=None, ge=15, le=220)
+    chest_max: float | None = Field(default=None, ge=15, le=220)
+    waist_min: float | None = Field(default=None, ge=15, le=200)
+    waist_max: float | None = Field(default=None, ge=15, le=200)
+    hip_min: float | None = Field(default=None, ge=20, le=220)
+    hip_max: float | None = Field(default=None, ge=20, le=220)
+    inseam_min: float | None = Field(default=None, ge=15, le=130)
+    inseam_max: float | None = Field(default=None, ge=15, le=130)
+    foot_length_min: float | None = Field(default=None, ge=5, le=45)
+    foot_length_max: float | None = Field(default=None, ge=5, le=45)
+    shoulder_min: float | None = Field(default=None, ge=10, le=90)
+    shoulder_max: float | None = Field(default=None, ge=10, le=90)
+    sleeve_min: float | None = Field(default=None, ge=8, le=120)
+    sleeve_max: float | None = Field(default=None, ge=8, le=120)
+    length_min: float | None = Field(default=None, ge=15, le=180)
+    length_max: float | None = Field(default=None, ge=15, le=180)
 
 
 class ChartPreviewSchema(BaseModel):
@@ -104,7 +112,18 @@ class ProductSummary(BaseModel):
     category: str = "tshirt"
     image_url: str | None
     chart_status: Literal["ready", "needs_chart", "needs_confirmation", "unsupported"]
-    required_measurements: list[Literal["chest", "shoulder", "sleeve", "length"]]
+    required_measurements: list[
+        Literal[
+            "chest",
+            "waist",
+            "hip",
+            "inseam",
+            "foot_length",
+            "shoulder",
+            "sleeve",
+            "length",
+        ]
+    ]
     source_kind: Literal["sample", "retailer_import", "manual", "screenshot_ocr"]
     tryon_supported: bool
     is_sample: bool = False
@@ -123,7 +142,9 @@ class ResolveProductRequest(BaseModel):
 class ManualProductRequest(BaseModel):
     title: str = Field(min_length=2, max_length=200)
     brand: str = Field(min_length=1, max_length=100)
-    category: Literal["tshirt", "top", "shirt", "shoes", "trousers"] = "tshirt"
+    category: Literal["tshirt", "top", "shirt", "dress", "outerwear", "shoes", "trousers"] = (
+        "tshirt"
+    )
     variant: str | None = Field(default=None, max_length=120)
 
 
@@ -142,6 +163,9 @@ class ConfirmChartRequest(BaseModel):
     unit: Literal["cm", "in"]
     measurement_basis: Literal["circumference", "laid_flat"]
     source: Literal["manual", "screenshot_ocr", "retailer_verified"]
+    category: (
+        Literal["tshirt", "top", "shirt", "dress", "outerwear", "shoes", "trousers"] | None
+    ) = None
     rows: list[ChartRowSchema] = Field(min_length=1, max_length=24)
 
 
