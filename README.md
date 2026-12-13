@@ -18,7 +18,24 @@ FitCheck AI recommends which clothing size to buy from an online shopping link â
 
 Open `d:\SizeSage` in **VS Code** using **PowerShell**:
 
-### 1. Create Virtual Environment, Migrate DB & Seed Fixtures
+### 1. Single-Command Combined Local Startup (Recommended)
+
+Run everything (backend virtual environment, frontend dependencies + Vite build, Alembic migrations, sample fixtures, background try-on worker, and FastAPI on `http://localhost:8000`) with one command:
+
+```powershell
+cd d:\SizeSage
+.\run-local.ps1
+```
+
+Once started:
+- Landing page & SPA: `http://localhost:8000`
+- Login & Sign-in screen: `http://localhost:8000/login` (and `/signin`)
+- Sizing workspace: `http://localhost:8000/app`
+- Swagger UI & OpenAPI schema: `http://localhost:8000/docs` and `http://localhost:8000/openapi.json`
+
+Press `Ctrl+C` to stop FastAPI and automatically shut down the background try-on worker. If port `8000` is occupied or the Vite build fails, `.\run-local.ps1` exits with an explicit error and never switches ports silently.
+
+### 2. Manual Setup (Step-by-Step Alternative)
 
 ```powershell
 cd d:\SizeSage\backend
@@ -34,9 +51,9 @@ cd ..
 python scripts\seed.py
 ```
 
-### 2. Run in Demo Mode (Zero External Keys Required)
+### 3. Manual Multi-Terminal Dev Mode (Optional)
 
-Copy `.env.example` to `.env` (all providers default to offline/demo `mock`), then start the API, optional worker, and Vite dev server (or single-port combined mode):
+Copy `.env.example` to `.env` (all providers default to offline/demo `mock`), then start the API, optional worker, and Vite dev server (or use `.\run-local.ps1` above for single-port `http://localhost:8000` serving):
 
 **Terminal 1 â€” FastAPI API (`http://127.0.0.1:8000`):**
 ```powershell
@@ -61,13 +78,13 @@ npm run dev
 
 *(Alternatively, run both frontend + backend together on port `8000` with `python scripts\start.py --build`, or offline frontend fixture mode without Python using `$env:VITE_API_MODE="mock"; npm run dev`.)*
 
-### 3. Health Check
+### 4. Health Check
 
 ```powershell
-Invoke-RestMethod http://127.0.0.1:8000/api/health
+Invoke-RestMethod http://localhost:8000/api/health
 ```
 
-### 4. Live Mode Configuration (FASHN v1.6 + Allowlisted HTTPS Retailer)
+### 5. Live Mode Configuration (FASHN v1.6 + Allowlisted HTTPS Retailer)
 
 Set environment variables in `.env` on the server (keys never leave the backend):
 
@@ -157,3 +174,13 @@ node ..\scripts\check_budgets.mjs
 # End-to-End Playwright + axe WCAG 2.2 AA
 npm run test:e2e
 ```
+
+---
+
+## Deploying on Vercel
+
+The root [`vercel.json`](vercel.json), [`requirements.txt`](requirements.txt), and [`api/index.py`](api/index.py) bundle the React + Vite frontend (`frontend/dist`) onto Vercel's static CDN and deploy the FastAPI backend as a Python Serverless Function at `/api/*`:
+
+- Static assets and prerendered SPA routes are served from `frontend/dist` (`installCommand`: `cd frontend && npm ci`, `buildCommand`: `cd frontend && npm run build`).
+- `/api` and `/api/*` rewrite to [`api/index.py`](api/index.py), exposing `app` from `backend/app/main.py`.
+- For persistent accounts, saved profiles, history, and wishlists across serverless invocations, set `DATABASE_URL` (for example a Vercel Marketplace Neon Postgres store) and a random `SESSION_SECRET` in your Vercel Project Environment Variables. Without `DATABASE_URL`, Vercel falls back to an ephemeral `/tmp/fitcheck.db` SQLite store per warm instance.

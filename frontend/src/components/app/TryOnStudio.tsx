@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   v1Api,
   type StyleFeedbackResponse,
   type TryOnCapabilitiesResponse,
   type TryOnJobStatusResponse,
 } from "../../lib/v1Api";
+import { TryOnIcon } from "../icons/FitCheckIcons";
 
 export interface TryOnStudioProps {
   recommendationId: string;
@@ -13,11 +14,13 @@ export interface TryOnStudioProps {
 export function TryOnStudio({ recommendationId }: TryOnStudioProps) {
   const [caps, setCaps] = useState<TryOnCapabilitiesResponse | null>(null);
   const [capsError, setCapsError] = useState<string | null>(null);
+  const [explicitDemo, setExplicitDemo] = useState(false);
   const [fixtureMode, setFixtureMode] = useState<"happy" | "delayed" | "expired" | "failed">(
     "happy"
   );
   const [consented, setConsented] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
 
   const [jobStatus, setJobStatus] = useState<TryOnJobStatusResponse | null>(null);
   const [running, setRunning] = useState(false);
@@ -30,14 +33,31 @@ export function TryOnStudio({ recommendationId }: TryOnStudioProps) {
   const [styleNotes, setStyleNotes] = useState<StyleFeedbackResponse | null>(null);
   const [loadingStyle, setLoadingStyle] = useState(false);
 
-  useEffect(() => {
-    v1Api
-      .getTryOnCapabilities()
-      .then(setCaps)
-      .catch((err) =>
-        setCapsError(err instanceof Error ? err.message : "Could not check try-on capabilities.")
-      );
+  const loadCapabilities = useCallback(async () => {
+    setCapsError(null);
+    try {
+      const next = await v1Api.getTryOnCapabilities();
+      setCaps(next);
+    } catch (err) {
+      setCapsError(err instanceof Error ? err.message : "Could not check try-on capabilities.");
+    }
   }, []);
+
+  useEffect(() => {
+    void loadCapabilities();
+  }, [loadCapabilities]);
+
+  useEffect(() => {
+    if (!selectedFile) {
+      setLocalPreviewUrl(null);
+      return;
+    }
+    const objUrl = URL.createObjectURL(selectedFile);
+    setLocalPreviewUrl(objUrl);
+    return () => {
+      URL.revokeObjectURL(objUrl);
+    };
+  }, [selectedFile]);
 
   useEffect(() => {
     if (!jobStatus || !["queued", "processing"].includes(jobStatus.state)) return;
@@ -56,6 +76,8 @@ export function TryOnStudio({ recommendationId }: TryOnStudioProps) {
     return () => window.clearTimeout(timer);
   }, [jobStatus]);
 
+  const useDemoFlow = caps?.mode === "demo" || (caps?.mode === "live" && explicitDemo);
+
   const handleGenerate = async () => {
     if (!caps) return;
     setJobError(null);
@@ -66,9 +88,10 @@ export function TryOnStudio({ recommendationId }: TryOnStudioProps) {
       const created = await v1Api.createTryOnJob({
         recommendation_id: recommendationId,
         idempotency_key: idempotencyKey,
-        consent_version: caps.mode === "live" && consented ? caps.consent_version : undefined,
-        fixture_id: caps.mode === "demo" ? fixtureMode : undefined,
-        photo: caps.mode === "live" ? selectedFile : undefined,
+        consent_version: !useDemoFlow && consented ? caps.consent_version : undefined,
+        fixture_id: useDemoFlow ? fixtureMode : undefined,
+        demo_override: caps.mode === "live" && explicitDemo ? true : undefined,
+        photo: !useDemoFlow ? selectedFile : undefined,
       });
       const initial = await v1Api.getTryOnJob(created.job_id);
       setJobStatus(initial);
@@ -76,6 +99,25 @@ export function TryOnStudio({ recommendationId }: TryOnStudioProps) {
       setJobError(err instanceof Error ? err.message : "Could not start preview job.");
       setRunning(false);
     }
+  };
+
+  const handleRetryPollOrStart = async () => {
+    setJobError(null);
+    if (jobStatus && ["queued", "processing"].includes(jobStatus.state)) {
+      setRunning(true);
+      try {
+        const next = await v1Api.getTryOnJob(jobStatus.job_id);
+        setJobStatus(next);
+        if (!["queued", "processing"].includes(next.state)) {
+          setRunning(false);
+        }
+      } catch (err) {
+        setJobError(err instanceof Error ? err.message : "Failed polling preview job.");
+        setRunning(false);
+      }
+      return;
+    }
+    await handleGenerate();
   };
 
   const handleCancelOrDelete = async () => {
@@ -118,8 +160,9 @@ export function TryOnStudio({ recommendationId }: TryOnStudioProps) {
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="text-[12px] font-bold tracking-wider text-[var(--forest)] uppercase">
-            4. Optional Visual Preview
+          <p className="inline-flex items-center gap-1.5 text-[12px] font-bold tracking-wider text-[var(--forest)] uppercase">
+            <TryOnIcon size={16} active={running || jobStatus?.state === "ready"} />
+            <span>4. Optional Visual Preview</span>
           </p>
           <h2
             id="tryon-studio-heading"
@@ -140,12 +183,19 @@ export function TryOnStudio({ recommendationId }: TryOnStudioProps) {
       </div>
 
       {capsError && (
-        <p
+        <div
           role="alert"
-          className="mt-3 rounded-[10px] bg-[var(--danger-bg)] px-3 py-2 text-[13px] text-[var(--danger-text)]"
+          className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[10px] bg-[var(--danger-bg)] px-3 py-2 text-[13px] text-[var(--danger-text)]"
         >
-          {capsError}
-        </p>
+          <span>{capsError}</span>
+          <button
+            type="button"
+            onClick={() => void loadCapabilities()}
+            className="inline-flex min-h-[34px] cursor-pointer items-center rounded-[8px] border border-current px-3 text-[12px] font-bold"
+          >
+            Retry
+          </button>
+        </div>
       )}
 
       {caps && (
@@ -161,7 +211,24 @@ export function TryOnStudio({ recommendationId }: TryOnStudioProps) {
             </p>
           </div>
 
-          {caps.mode === "demo" ? (
+          {caps.mode === "live" && (
+            <label className="flex items-start gap-2.5 rounded-[10px] border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 text-[13px] font-medium text-[var(--ink)]">
+              <input
+                type="checkbox"
+                checked={explicitDemo}
+                onChange={(e) => {
+                  setExplicitDemo(e.target.checked);
+                  setJobError(null);
+                }}
+                className="mt-0.5 h-4 w-4 accent-[var(--forest)]"
+              />
+              <span>
+                Use sample demo fixture instead (explicit demo mode — no personal photo sent)
+              </span>
+            </label>
+          )}
+
+          {useDemoFlow ? (
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="demo-fixture-select" className="block text-[13px] font-semibold">
@@ -226,12 +293,19 @@ export function TryOnStudio({ recommendationId }: TryOnStudioProps) {
           ) : null}
 
           {jobError && (
-            <p
+            <div
               role="alert"
-              className="rounded-[10px] bg-[var(--danger-bg)] px-3.5 py-2.5 text-[13px] font-semibold text-[var(--danger-text)]"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] bg-[var(--danger-bg)] px-3.5 py-2.5 text-[13px] font-semibold text-[var(--danger-text)]"
             >
-              {jobError}
-            </p>
+              <span>{jobError}</span>
+              <button
+                type="button"
+                onClick={() => void handleRetryPollOrStart()}
+                className="inline-flex min-h-[34px] cursor-pointer items-center rounded-[8px] border border-current px-3 text-[12px] font-bold"
+              >
+                Retry
+              </button>
+            </div>
           )}
 
           {/* Stage progress & result comparison */}
@@ -304,8 +378,8 @@ export function TryOnStudio({ recommendationId }: TryOnStudioProps) {
 
                   <div className="relative mx-auto h-[260px] w-full max-w-[300px] overflow-hidden rounded-[12px] border border-[var(--line)] bg-[var(--surface)]">
                     <img
-                      src={jobStatus.original_url ?? "/brand/sample-before.svg"}
-                      alt="Original silhouette reference"
+                      src={jobStatus.original_url ?? localPreviewUrl ?? "/brand/sample-before.svg"}
+                      alt="Original uploaded photo or sample silhouette"
                       width={260}
                       height={320}
                       className="h-full w-full object-contain p-3"

@@ -32,7 +32,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
         path = request.url.path
         is_api = path.startswith("/api/") or path == "/api"
-        if not (path == "/api/docs" and self.app_env != "production"):
+        if not (path in {"/docs", "/api/docs", "/redoc"} and self.app_env != "production"):
             response.headers.setdefault("Content-Security-Policy", API_CSP if is_api else SPA_CSP)
 
         if self.app_env == "production":

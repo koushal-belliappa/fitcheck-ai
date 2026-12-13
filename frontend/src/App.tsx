@@ -21,6 +21,7 @@ export function App() {
         <Routes>
           <Route path="/" element={<FrontPage />} />
           <Route path="/signin" element={<SignInPage />} />
+          <Route path="/login" element={<SignInPage />} />
           <Route
             path="/*"
             element={

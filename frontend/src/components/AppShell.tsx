@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { v1Api, type SessionResponse } from "../lib/v1Api";
+import { FindSizeIcon, FitProfileIcon } from "./icons/FitCheckIcons";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
 
@@ -64,23 +65,25 @@ export function AppShell({ children }: AppShellProps) {
           <nav aria-label="Application navigation" className="flex flex-wrap items-center gap-2">
             <Link
               to="/app"
-              className={`inline-flex min-h-[44px] items-center rounded-[12px] px-3 text-[14px] font-semibold ${
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[12px] px-3 text-[14px] font-semibold ${
                 location.pathname === "/app"
                   ? "bg-[var(--mist)] text-[var(--forest)]"
                   : "text-[var(--muted)] hover:text-[var(--ink)]"
               }`}
             >
-              Workspace
+              <FindSizeIcon size={17} active={location.pathname === "/app"} />
+              <span>Workspace</span>
             </Link>
             <Link
               to="/tools"
-              className={`inline-flex min-h-[44px] items-center rounded-[12px] px-3 text-[14px] font-semibold ${
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[12px] px-3 text-[14px] font-semibold ${
                 location.pathname === "/tools"
                   ? "bg-[var(--mist)] text-[var(--forest)]"
                   : "text-[var(--muted)] hover:text-[var(--ink)]"
               }`}
             >
-              Personal tools
+              <FitProfileIcon size={17} />
+              <span>Personal tools</span>
             </Link>
             <Link
               to="/privacy"

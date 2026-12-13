@@ -733,3 +733,63 @@ def test_login_rate_limit(tmp_path: Path) -> None:
     )
     assert limited.status_code == 429
     assert limited.json()["error"]["code"] == "RATE_LIMITED"
+
+
+def test_get_product_ownership_and_explicit_demo_override(tmp_path: Path) -> None:
+    client_a, app = _make_client(tmp_path, tryon_provider="hosted-vton")
+    client_b = TestClient(app)
+
+    csrf_a = str(_init_session(client_a)["csrf_token"])
+    _init_session(client_b)
+
+    # Sample product lookup works cleanly
+    sample_res = client_a.get("/api/v1/products/sample-tee-a")
+    assert sample_res.status_code == 200
+    assert sample_res.json()["product_id"] == "sample-tee-a"
+
+    # Private manual product is readable by owner only
+    manual = client_a.post(
+        "/api/v1/products/manual",
+        headers={"X-CSRF-Token": csrf_a},
+        json={"title": "Private Tee", "brand": "Studio Private"},
+    )
+    assert manual.status_code == 201
+    prod_id = manual.json()["product_id"]
+    assert client_a.get(f"/api/v1/products/{prod_id}").status_code == 200
+    forbidden = client_b.get(f"/api/v1/products/{prod_id}")
+    assert forbidden.status_code == 403
+    assert forbidden.json()["error"]["code"] == "FORBIDDEN"
+
+    # Recommendation on Sample Tee A
+    rec = client_a.post(
+        "/api/v1/recommendations",
+        headers={"X-CSRF-Token": csrf_a},
+        json={
+            "product_id": "sample-tee-a",
+            "measurements": {"chest": 100},
+            "unit": "cm",
+            "preference": "regular",
+        },
+    ).json()
+
+    # Live mode does not switch silently when demo_override is omitted/false
+    silent_attempt = client_a.post(
+        "/api/v1/tryon/jobs",
+        headers={"X-CSRF-Token": csrf_a, "Idempotency-Key": "idem-silent-check-1"},
+        data={"recommendation_id": rec["id"], "fixture_id": "happy"},
+    )
+    assert silent_attempt.status_code == 422
+    assert silent_attempt.json()["error"]["code"] == "CONSENT_REQUIRED"
+
+    # Explicit demo_override=true allows selecting the sample fixture
+    explicit_demo = client_a.post(
+        "/api/v1/tryon/jobs",
+        headers={"X-CSRF-Token": csrf_a, "Idempotency-Key": "idem-explicit-demo-1"},
+        data={"recommendation_id": rec["id"], "fixture_id": "happy", "demo_override": "true"},
+    )
+    assert explicit_demo.status_code == 202
+    job_id = explicit_demo.json()["job_id"]
+    for _ in range(3):
+        poll = client_a.get(f"/api/v1/tryon/jobs/{job_id}").json()
+    assert poll["mode"] == "demo"
+    assert poll["state"] == "ready"

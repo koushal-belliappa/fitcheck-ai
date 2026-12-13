@@ -7,6 +7,11 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import * as THREE from "three";
+import {
+  createCottonWeaveBumpTexture,
+  createLensHighlightRimGeometry,
+  createSmokedLensGeometry,
+} from "./fittingLens3D";
 
 export interface FittingTableScene3DProps {
   externalYawRad: number;
@@ -142,9 +147,13 @@ function FittingTableStage({
   const { camera } = useThree();
   const garmentGroupRef = useRef<THREE.Group>(null);
   const tapeGroupRef = useRef<THREE.Group>(null);
+  const lensGroupRef = useRef<THREE.Group>(null);
   const dropProgressRef = useRef(0);
 
   const shirtGeom = useMemo(() => createShirtExtrudeGeometry(), []);
+  const lensGeom = useMemo(() => createSmokedLensGeometry(), []);
+  const lensRimGeom = useMemo(() => createLensHighlightRimGeometry(), []);
+  const cottonBumpTex = useMemo(() => createCottonWeaveBumpTexture(), []);
   const chestTapeGeom = useMemo(() => new THREE.BoxGeometry(1.34, 0.16, 0.34), []);
   const hemGeom = useMemo(() => new THREE.BoxGeometry(1.24, 0.035, 0.29), []);
   const collarGeom = useMemo(
@@ -189,7 +198,32 @@ function FittingTableStage({
         color: "#123D32",
         roughness: 0.72,
         metalness: 0.05,
+        bumpMap: cottonBumpTex,
+        bumpScale: 0.018,
         flatShading: false,
+      }),
+    [cottonBumpTex]
+  );
+  const lensMat = useMemo(
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: "#0F1E1A",
+        transparent: true,
+        opacity: 0.24,
+        roughness: 0.08,
+        metalness: 0.1,
+        clearcoat: 1,
+        clearcoatRoughness: 0.06,
+        depthWrite: false,
+      }),
+    []
+  );
+  const lensRimMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: "#EEF7F3",
+        transparent: true,
+        opacity: 0.72,
       }),
     []
   );
@@ -233,6 +267,11 @@ function FittingTableStage({
   useEffect(() => {
     return () => {
       shirtGeom.dispose();
+      lensGeom.dispose();
+      lensRimGeom.dispose();
+      cottonBumpTex.dispose();
+      lensMat.dispose();
+      lensRimMat.dispose();
       chestTapeGeom.dispose();
       hemGeom.dispose();
       collarGeom.dispose();
@@ -259,10 +298,15 @@ function FittingTableStage({
     chestTapeGeom,
     collarGeom,
     collarMat,
+    cottonBumpTex,
     hangerBarGeom,
     hangerHookGeom,
     hangerMat,
     hemGeom,
+    lensGeom,
+    lensMat,
+    lensRimGeom,
+    lensRimMat,
     shadowGeom,
     shadowMat,
     shadowTex,
@@ -316,13 +360,25 @@ function FittingTableStage({
       const reveal = Math.max(0.28, 0.5 + sp * 0.5);
       tape.scale.x = THREE.MathUtils.lerp(tape.scale.x, reveal, 0.18);
     }
+
+    const lens = lensGroupRef.current;
+    if (lens) {
+      // Glide curved optical ruler smoothly along chest seam on scroll while subtly reacting to drag/pointer
+      lens.position.x = THREE.MathUtils.lerp(-0.56, 0.24, sp) + dragOffsetRef.current * 0.18;
+      lens.position.y =
+        THREE.MathUtils.lerp(0.24, -0.06, sp) +
+        (paused ? 0 : Math.sin(state.clock.elapsedTime * 0.9) * 0.02);
+      lens.rotation.z = THREE.MathUtils.lerp(-0.22, 0, sp);
+    }
   });
 
   return (
     <>
-      <ambientLight intensity={1.15} color="#FFFDF7" />
-      <directionalLight position={[2.6, 3.8, 3.5]} intensity={1.65} color="#FFF9EB" />
-      <directionalLight position={[-3.0, 1.5, -1.8]} intensity={0.65} color="#D8EAE3" />
+      <ambientLight intensity={1.05} color="#FFFDF7" />
+      {/* Upper-left key light revealing cotton weave & sleeve fold */}
+      <directionalLight position={[-2.8, 3.8, 3.2]} intensity={1.55} color="#FFFDF6" />
+      <directionalLight position={[2.6, 2.8, 2.8]} intensity={0.75} color="#FFF4D8" />
+      <directionalLight position={[0, -1.5, -2.0]} intensity={0.45} color="#D8EAE3" />
 
       {/* Cream tailor's cutting table surface & swatches */}
       <group position={[0, -1.32, 0]}>
@@ -365,6 +421,12 @@ function FittingTableStage({
         {/* Hanging paper size tag */}
         <group position={[1.18, 0.58, 0.08]} rotation={[0, -0.12, -0.08]}>
           <mesh geometry={tagGeom} material={tagMat} />
+        </group>
+
+        {/* Translucent smoked curved tailor ruler hovering across shoulder, seam & folded sleeve */}
+        <group ref={lensGroupRef} position={[-0.56, 0.24, 0.38]} rotation={[0.04, 0.08, -0.22]}>
+          <mesh geometry={lensGeom} material={lensMat} />
+          <mesh geometry={lensRimGeom} material={lensRimMat} />
         </group>
       </group>
     </>
@@ -441,10 +503,10 @@ export function FittingTableScene3D({
       className="h-full w-full cursor-grab active:cursor-grabbing select-none"
     >
       <Canvas
-        dpr={lowPower ? [1, 1.5] : [1, 2]}
+        dpr={lowPower ? 1 : [1, 1.5]}
         frameloop={active ? "always" : "never"}
         camera={{ fov: 38, position: [0.88, 0.62, 4.05] }}
-        gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
+        gl={{ antialias: true, alpha: true }}
       >
         <FittingTableStage
           externalYawRad={externalYawRad}

@@ -2,6 +2,14 @@ import { Link } from "react-router-dom";
 import { FaqAccordion } from "../components/FaqAccordion";
 import { FrontHeader } from "../components/FrontHeader";
 import { FrontHero } from "../components/FrontHero";
+import {
+  CompareSizesIcon,
+  FindSizeIcon,
+  FitProfileIcon,
+  MeasurementsIcon,
+  TryOnIcon,
+  WishlistBookmarkIcon,
+} from "../components/icons/FitCheckIcons";
 import { LinkDemoForm } from "../components/LinkDemoForm";
 import { Logo } from "../components/Logo";
 import { SampleComparisonRuler } from "../components/SampleComparisonRuler";
@@ -11,16 +19,19 @@ import { TryOnIllustration } from "../components/TryOnIllustration";
 const STEPS = [
   {
     num: "01",
+    Icon: FindSizeIcon,
     title: "Paste the link or scan the chart",
     body: "We extract structured size tables first. If a retailer hides or omits its chart, upload a screenshot or edit the table directly.",
   },
   {
     num: "02",
+    Icon: MeasurementsIcon,
     title: "Confirm chest and fit preference",
     body: "Switch freely between cm and inches without rounding drift. Choose Snug, Regular, or Relaxed ease before we score every row.",
   },
   {
     num: "03",
+    Icon: TryOnIcon,
     title: "Optional: preview it on your photo",
     body: "Size always comes from the chart math. Virtual try-on is an optional visual preview whose temporary photo deletes automatically.",
   },
@@ -28,26 +39,32 @@ const STEPS = [
 
 const FEATURE_CARDS = [
   {
+    Icon: MeasurementsIcon,
     title: "Deterministic fit math",
     body: "Garment laid-flat measurements automatically double and adjust for Snug, Regular, or Relaxed ease before comparing.",
   },
   {
+    Icon: FindSizeIcon,
     title: "Itemized evidence breakdown",
     body: "Every recommendation shows High, Medium, or Low confidence alongside exact chart ranges, units, review counts, and brand memory.",
   },
   {
+    Icon: FitProfileIcon,
     title: "Profiles and brand memory",
     body: "Save measurements for yourself or family members and store sizes you already wear reliably in specific brands.",
   },
   {
+    Icon: CompareSizesIcon,
     title: "Side-by-side comparison",
     body: "Compare two recommendations side by side with clear tag labels, chart bounds, units, and trade-offs.",
   },
   {
+    Icon: TryOnIcon,
     title: "Optional try-on preview",
     body: "See real queue and rendering stages, compare Original and Preview with slider or keyboard buttons, and delete previews immediately.",
   },
   {
+    Icon: WishlistBookmarkIcon,
     title: "Privacy center & revocable links",
     body: "Export your account JSON, share size summaries with zero personal measurements or photos attached, or delete everything cleanly.",
   },
@@ -95,20 +112,28 @@ export default function FrontPage() {
             </div>
 
             <ol className="mt-8 grid gap-5 md:grid-cols-3">
-              {STEPS.map((step) => (
-                <li
-                  key={step.num}
-                  className="rounded-[16px] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--card-shadow)]"
-                >
-                  <span className="tabular-nums inline-flex rounded-[8px] bg-[var(--mist)] px-2.5 py-1 text-[13px] font-bold text-[var(--forest)]">
-                    Step {step.num}
-                  </span>
-                  <h3 className="mt-4 text-[19px] font-bold text-[var(--ink)]">{step.title}</h3>
-                  <p className="mt-2 text-[15px] leading-relaxed text-[var(--muted)]">
-                    {step.body}
-                  </p>
-                </li>
-              ))}
+              {STEPS.map((step) => {
+                const StepIcon = step.Icon;
+                return (
+                  <li
+                    key={step.num}
+                    className="rounded-[16px] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--card-shadow)]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="tabular-nums inline-flex rounded-[8px] bg-[var(--mist)] px-2.5 py-1 text-[13px] font-bold text-[var(--forest)]">
+                        Step {step.num}
+                      </span>
+                      <span className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] border border-[var(--line)] bg-[var(--paper)] text-[var(--forest)]">
+                        <StepIcon size={20} />
+                      </span>
+                    </div>
+                    <h3 className="mt-4 text-[19px] font-bold text-[var(--ink)]">{step.title}</h3>
+                    <p className="mt-2 text-[15px] leading-relaxed text-[var(--muted)]">
+                      {step.body}
+                    </p>
+                  </li>
+                );
+              })}
             </ol>
           </div>
         </section>
@@ -133,17 +158,23 @@ export default function FrontPage() {
             </div>
 
             <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {FEATURE_CARDS.map((card) => (
-                <article
-                  key={card.title}
-                  className="rounded-[16px] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--card-shadow)]"
-                >
-                  <h3 className="text-[18px] font-bold text-[var(--ink)]">{card.title}</h3>
-                  <p className="mt-2 text-[15px] leading-relaxed text-[var(--muted)]">
-                    {card.body}
-                  </p>
-                </article>
-              ))}
+              {FEATURE_CARDS.map((card) => {
+                const CardIcon = card.Icon;
+                return (
+                  <article
+                    key={card.title}
+                    className="rounded-[16px] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--card-shadow)]"
+                  >
+                    <span className="inline-flex h-10 w-10 items-center justify-center rounded-[10px] bg-[var(--mist)] text-[var(--forest)]">
+                      <CardIcon size={20} />
+                    </span>
+                    <h3 className="mt-3 text-[18px] font-bold text-[var(--ink)]">{card.title}</h3>
+                    <p className="mt-2 text-[15px] leading-relaxed text-[var(--muted)]">
+                      {card.body}
+                    </p>
+                  </article>
+                );
+              })}
             </div>
           </div>
         </section>
@@ -262,9 +293,10 @@ export default function FrontPage() {
         <div className="sticky bottom-0 z-30 border-t border-[var(--line)] bg-[var(--paper)]/95 p-3 backdrop-blur-md md:hidden">
           <Link
             to="/app"
-            className="flex h-[52px] w-full items-center justify-center rounded-[14px] bg-[var(--forest)] px-5 text-[15px] font-semibold text-[var(--forest-ink)] shadow-sm"
+            className="flex h-[52px] w-full items-center justify-center gap-2 rounded-[14px] bg-[var(--forest)] px-5 text-[15px] font-semibold text-[var(--forest-ink)] shadow-sm"
           >
-            Find my size
+            <FindSizeIcon size={18} />
+            <span>Find my size</span>
           </Link>
         </div>
       </main>

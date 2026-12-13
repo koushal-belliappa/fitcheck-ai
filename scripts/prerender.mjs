@@ -6,6 +6,12 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FRONTEND_DIR = path.join(ROOT, "frontend");
 const DIST_DIR = path.join(FRONTEND_DIR, "dist");
 const SSR_DIR = path.join(FRONTEND_DIR, "dist-ssr");
+const CANONICAL_ORIGIN = (
+  process.env.SITE_URL ||
+  (process.env.VERCEL_PROJECT_PRODUCTION_URL
+    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+    : "https://fitcheck-ai.example")
+).replace(/\/+$/, "");
 
 const ssrEntry = path.join(SSR_DIR, "entry-prerender.js");
 if (!fs.existsSync(ssrEntry)) {
@@ -23,9 +29,10 @@ const jsonLd = {
     {
       "@type": "Organization",
       name: "FitCheck AI",
+      url: `${CANONICAL_ORIGIN}/`,
       description:
         "FitCheck AI recommends clothing sizes using deterministic size-chart rules and optional virtual try-on previews.",
-      logo: "/brand/icon-512.png",
+      logo: `${CANONICAL_ORIGIN}/brand/icon-512.png`,
     },
     {
       "@type": "FAQPage",
@@ -75,20 +82,55 @@ const jsonLd = {
   ],
 };
 
-const template = fs.readFileSync(path.join(DIST_DIR, "index.html"), "utf8");
+let template = fs.readFileSync(path.join(DIST_DIR, "index.html"), "utf8");
+// Move module entry before the synchronous theme-init script, and inline the Vite stylesheet on prerendered routes so first paint avoids a blocking CSS round-trip.
+const themeScriptTag = '    <script src="/theme-init.js"></script>\n';
+if (template.includes(themeScriptTag)) {
+  template = template
+    .replace(themeScriptTag, "")
+    .replace("  </head>", `${themeScriptTag}  </head>`);
+}
+
+let prerenderTemplate = template;
+const cssMatch = prerenderTemplate.match(
+  /<link rel="stylesheet"[^>]*href="(\/assets\/[^"]+\.css)"[^>]*>/
+);
+if (cssMatch) {
+  const cssRel = cssMatch[1].replace(/^\/+/, "");
+  const cssPath = path.join(DIST_DIR, cssRel);
+  if (fs.existsSync(cssPath)) {
+    const cssText = fs.readFileSync(cssPath, "utf8");
+    prerenderTemplate = prerenderTemplate.replace(cssMatch[0], `<style>${cssText}</style>`);
+  }
+}
+
+// Move the main module script to the end of <body> on prerendered routes so JS download doesn't contend with fonts and theme-init before first paint.
+const moduleScriptMatch = prerenderTemplate.match(
+  /[ \t]*<script type="module"[^>]*src="\/assets\/[^"]+\.js"[^>]*><\/script>\r?\n?/
+);
+if (moduleScriptMatch) {
+  prerenderTemplate = prerenderTemplate
+    .replace(moduleScriptMatch[0], "")
+    .replace("  </body>", `${moduleScriptMatch[0]}  </body>`);
+}
 
 const landingHeadTags =
-  `    <link rel="canonical" href="/" />\n` +
+  `    <link rel="canonical" href="${CANONICAL_ORIGIN}/" />\n` +
   `    <script type="application/ld+json">${JSON.stringify(jsonLd)}</script>\n  </head>`;
 
-const landingHtml = template
-  .replace("</head>", landingHeadTags)
+const landingHtml = prerenderTemplate
+  .replace("  </head>", landingHeadTags)
   .replace('<div id="root"></div>', `<div id="root" data-prerendered="/">${appHtml}</div>`);
 
-const signInHeadTags = `    <link rel="canonical" href="/signin" />\n  </head>`;
-const signInPageHtml = template
-  .replace("</head>", signInHeadTags)
-  .replace('<div id="root"></div>', `<div id="root" data-prerendered="/signin">${signInHtml}</div>`);
+const signInHeadTags = `    <link rel="canonical" href="${CANONICAL_ORIGIN}/signin" />\n  </head>`;
+const signInPageHtml = prerenderTemplate
+  .replace("  </head>", signInHeadTags)
+  .replace(
+    '<div id="root"></div>',
+    `<div id="root" data-prerendered="/signin">${signInHtml}</div>`
+  );
+
+fs.writeFileSync(path.join(DIST_DIR, "index.html"), template, "utf8");
 
 fs.writeFileSync(path.join(DIST_DIR, "landing.html"), landingHtml, "utf8");
 fs.writeFileSync(path.join(DIST_DIR, "signin.html"), signInPageHtml, "utf8");

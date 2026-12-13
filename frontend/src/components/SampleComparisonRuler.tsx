@@ -202,6 +202,8 @@ export function SampleComparisonRuler() {
                       alt={`${active.name} flat illustration`}
                       width={76}
                       height={76}
+                      loading="lazy"
+                      decoding="async"
                       className="rounded-[10px] border border-[var(--line)] bg-[var(--paper)] p-1"
                     />
                     <div>

@@ -744,6 +744,25 @@ def create_manual_product(
     return _product_to_summary(product)
 
 
+@router.get("/products/{product_id}", response_model=ProductSummary)
+def get_product(
+    product_id: str,
+    request: Request,
+    response: Response,
+    db: Session = Depends(_get_db),
+) -> ProductSummary:
+    sess = _resolve_or_init_session(request, response, db)
+    seed_sample_products(db)
+    product = db.get(ProductRow, product_id)
+    if product is None:
+        raise AppError(code="PRODUCT_NOT_FOUND", message="Product not found.", status_code=404)
+    if not _can_access_owned(sess, product.owner_user_id, product.owner_session_id):
+        raise AppError(
+            code="FORBIDDEN", message="You cannot access another user's product.", status_code=403
+        )
+    return _product_to_summary(product)
+
+
 @router.post("/products/{product_id}/chart/scan", response_model=ChartDraftResponse)
 async def scan_product_chart(
     product_id: str,
@@ -1081,6 +1100,7 @@ async def create_tryon_job(
     recommendation_id: str = Form(...),
     consent_version: str | None = Form(default=None),
     fixture_id: str | None = Form(default=None),
+    demo_override: bool = Form(default=False),
     photo: UploadFile | None = File(default=None),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     db: Session = Depends(_get_db),
@@ -1131,6 +1151,10 @@ async def create_tryon_job(
             message="Virtual try-on is currently disabled.",
             status_code=503,
         )
+    if demo_override and mode == "live":
+        # Only honor demo fixtures when explicitly selected by the user; never switch silently.
+        mode = "demo"
+        provider_name = "FitCheck Sample Try-On Fixture"
 
     # Enforce per-session hourly try-on quota
     hour_ago = _utcnow() - timedelta(hours=1)

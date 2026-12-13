@@ -3,11 +3,11 @@ export interface TShirtScene2DProps {
   chestTapeProgress?: number;
   badgeLabel?: string;
   compact?: boolean;
+  studio?: "table" | "dusk";
 }
 
 /**
- * Fallback 2D Tailor's Fitting Table illustration matching the 3D evergreen tee,
- * curled marigold measuring tape, stitched hem, and hanging paper size tag.
+ * Fallback 2D Tailor's Fitting Table or Dusk Brass Rail illustration matching the 3D evergreen tee.
  * Respects reduced motion and supports the exact same yaw/reset controls cleanly.
  */
 export function TShirtScene2D({
@@ -15,10 +15,12 @@ export function TShirtScene2D({
   chestTapeProgress = 1,
   badgeLabel = "M",
   compact = false,
+  studio = "table",
 }: TShirtScene2DProps) {
   const clampedScaleX = Math.max(0.76, Math.cos((yawDeg * Math.PI) / 180));
   const shiftX = Math.sin((yawDeg * Math.PI) / 180) * 14;
   const tapeWidth = Math.max(0, Math.min(1, chestTapeProgress)) * 78;
+  const isDusk = studio === "dusk";
 
   return (
     <div
@@ -37,29 +39,67 @@ export function TShirtScene2D({
       >
         <defs>
           <radialGradient id="cutting-table-shadow" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#18211E" stopOpacity="0.24" />
+            <stop
+              offset="0%"
+              stopColor={isDusk ? "#000000" : "#18211E"}
+              stopOpacity={isDusk ? "0.52" : "0.24"}
+            />
             <stop offset="100%" stopColor="#18211E" stopOpacity="0" />
           </radialGradient>
+          <linearGradient id="brass-rail-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#8E6C2A" />
+            <stop offset="45%" stopColor="#F0C965" />
+            <stop offset="100%" stopColor="#9A7632" />
+          </linearGradient>
+          <linearGradient id="dusk-floor-sheen" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#4FB8A3" stopOpacity="0.22" />
+            <stop offset="55%" stopColor="#8B5CF6" stopOpacity="0.18" />
+            <stop offset="100%" stopColor="#4FB8A3" stopOpacity="0.08" />
+          </linearGradient>
         </defs>
 
-        {/* Cream tailor's cutting table surface & faint rule */}
-        <rect x="16" y="186" width="288" height="58" rx="12" fill="#EFE9DC" stroke="#DFD8CA" />
-        <line
-          x1="28"
-          y1="215"
-          x2="292"
-          y2="215"
-          stroke="#18211E"
-          strokeOpacity="0.12"
-          strokeWidth="1"
-        />
-        <ellipse cx="160" cy="212" rx="76" ry="11" fill="url(#cutting-table-shadow)" />
+        {isDusk ? (
+          <>
+            {/* Dusk fitting room floor reflection & slim brass rail */}
+            <rect
+              x="16"
+              y="186"
+              width="288"
+              height="58"
+              rx="12"
+              fill="url(#dusk-floor-sheen)"
+              stroke="#4FB8A3"
+              strokeOpacity="0.18"
+            />
+            <rect x="24" y="6" width="272" height="5" rx="2.5" fill="url(#brass-rail-grad)" />
+            <ellipse cx="160" cy="212" rx="82" ry="12" fill="url(#cutting-table-shadow)" />
+          </>
+        ) : (
+          <>
+            {/* Cream tailor's cutting table surface & faint rule */}
+            <rect x="16" y="186" width="288" height="58" rx="12" fill="#EFE9DC" stroke="#DFD8CA" />
+            <line
+              x1="28"
+              y1="215"
+              x2="292"
+              y2="215"
+              stroke="#18211E"
+              strokeOpacity="0.12"
+              strokeWidth="1"
+            />
+            <ellipse cx="160" cy="212" rx="76" ry="11" fill="url(#cutting-table-shadow)" />
+          </>
+        )}
 
-        {/* Wooden hanger */}
+        {/* Brass / wooden hanger */}
         <path
-          d="M160 18 Q160 8 152 8 Q144 8 144 16 M160 18 L112 42 L208 42 Z"
+          d={
+            isDusk
+              ? "M160 18 L160 9 Q152 6 146 14 M160 18 L112 42 L208 42 Z"
+              : "M160 18 Q160 8 152 8 Q144 8 144 16 M160 18 L112 42 L208 42 Z"
+          }
           fill="none"
-          stroke="#7A5D3A"
+          stroke={isDusk ? "#D7AF4B" : "#7A5D3A"}
           strokeWidth="3.5"
           strokeLinecap="round"
           strokeLinejoin="round"

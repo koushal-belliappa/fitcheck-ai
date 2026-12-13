@@ -1,7 +1,13 @@
-import { useState } from "react";
-import { motion, useReducedMotion } from "motion/react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { RecommendationResponse } from "../../lib/v1Api";
+import {
+  CompareSizesIcon,
+  FindSizeIcon,
+  MeasurementsIcon,
+  TryOnIcon,
+  WishlistBookmarkIcon,
+} from "../icons/FitCheckIcons";
 
 export interface RecommendationLabelCardProps {
   recommendation: RecommendationResponse | null;
@@ -23,7 +29,17 @@ export function RecommendationLabelCard({
   onOpenTryOn,
 }: RecommendationLabelCardProps) {
   const [showEvidence, setShowEvidence] = useState(true);
-  const reducedMotion = useReducedMotion();
+  const [wishlistStatusAnnouncement, setWishlistStatusAnnouncement] = useState("");
+  const prevSavedRef = useRef(savedInWishlist);
+
+  useEffect(() => {
+    if (!prevSavedRef.current && savedInWishlist) {
+      setWishlistStatusAnnouncement("Saved to wishlist.");
+    } else if (prevSavedRef.current && !savedInWishlist) {
+      setWishlistStatusAnnouncement("Removed from wishlist.");
+    }
+    prevSavedRef.current = savedInWishlist;
+  }, [savedInWishlist]);
 
   if (!recommendation) {
     return (
@@ -32,6 +48,10 @@ export function RecommendationLabelCard({
         className="sewn-label rounded-[18px] p-5 sm:p-6"
       >
         <div className="sewn-label-inner rounded-[12px] p-5 text-center">
+          <div className="mx-auto mb-2 inline-flex items-center gap-2 rounded-[10px] border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5 text-[var(--forest)]">
+            <FindSizeIcon size={20} />
+            <MeasurementsIcon size={20} />
+          </div>
           <p className="text-[13px] font-bold tracking-wider text-[var(--muted)] uppercase">
             3. Sewn Clothing Label Result
           </p>
@@ -69,35 +89,29 @@ export function RecommendationLabelCard({
             </h2>
           </div>
 
-          {/* Magnetic fabric-tab bookmark wishlist control — changes label to Saved ONLY after API persists */}
-          <button
-            type="button"
-            disabled={savingWishlist}
-            onClick={onToggleWishlist}
-            aria-label={
-              savingWishlist ? "Saving…" : savedInWishlist ? "Saved" : "Save item to wishlist"
-            }
-            aria-pressed={savedInWishlist}
-            className={`relative inline-flex min-h-[44px] cursor-pointer items-center gap-2 overflow-hidden rounded-[12px] border px-3.5 text-[13px] font-semibold transition-colors ${
-              savedInWishlist
-                ? "border-[var(--forest)] bg-[var(--forest)] text-[var(--forest-ink)]"
-                : "border-[var(--line)] bg-[var(--paper)] text-[var(--ink)] hover:bg-[var(--mist)]"
-            }`}
-          >
-            <motion.span
-              animate={
-                reducedMotion
-                  ? {}
-                  : savedInWishlist
-                    ? { y: [4, -1, 0], scale: [0.9, 1.15, 1] }
-                    : { y: 0, scale: 1 }
+          {/* Magnetic fabric-tab bookmark wishlist control — folds once & announces ONLY after API persists */}
+          <div className="flex items-center">
+            <button
+              type="button"
+              disabled={savingWishlist}
+              onClick={onToggleWishlist}
+              aria-label={
+                savingWishlist ? "Saving…" : savedInWishlist ? "Saved" : "Save item to wishlist"
               }
-              transition={{ duration: 0.25 }}
-              aria-hidden="true"
-              className="inline-block h-3.5 w-2.5 rounded-xs border border-current bg-[var(--marigold)]"
-            />
-            <span>{savingWishlist ? "Saving…" : savedInWishlist ? "Saved" : "Save item"}</span>
-          </button>
+              aria-pressed={savedInWishlist}
+              className={`relative inline-flex min-h-[44px] cursor-pointer items-center gap-2 overflow-hidden rounded-[12px] border px-3.5 text-[13px] font-semibold transition-colors ${
+                savedInWishlist
+                  ? "border-[var(--forest)] bg-[var(--forest)] text-[var(--forest-ink)]"
+                  : "border-[var(--line)] bg-[var(--paper)] text-[var(--ink)] hover:bg-[var(--mist)]"
+              }`}
+            >
+              <WishlistBookmarkIcon size={18} saved={savedInWishlist} />
+              <span>{savingWishlist ? "Saving…" : savedInWishlist ? "Saved" : "Save item"}</span>
+            </button>
+            <span role="status" aria-live="polite" className="sr-only">
+              {wishlistStatusAnnouncement}
+            </span>
+          </div>
         </div>
 
         {/* Recommendation outcome */}
@@ -187,9 +201,10 @@ export function RecommendationLabelCard({
             <button
               type="button"
               onClick={onOpenTryOn}
-              className="inline-flex h-[48px] cursor-pointer items-center rounded-[12px] bg-[var(--forest)] px-5 text-[14px] font-semibold text-[var(--forest-ink)] hover:bg-[var(--forest-hover)]"
+              className="inline-flex h-[48px] cursor-pointer items-center gap-2 rounded-[12px] bg-[var(--forest)] px-5 text-[14px] font-semibold text-[var(--forest-ink)] hover:bg-[var(--forest-hover)]"
             >
-              See it on me (optional preview)
+              <TryOnIcon size={18} />
+              <span>See it on me (optional preview)</span>
             </button>
           )}
           {onShare && recommendation.best_size && (
@@ -203,9 +218,10 @@ export function RecommendationLabelCard({
           )}
           <Link
             to="/tools"
-            className="inline-flex min-h-[44px] items-center text-[13px] font-semibold text-[var(--muted)] underline underline-offset-4 hover:text-[var(--ink)]"
+            className="inline-flex min-h-[44px] items-center gap-1.5 text-[13px] font-semibold text-[var(--muted)] underline underline-offset-4 hover:text-[var(--ink)]"
           >
-            Compare or log fit outcome →
+            <CompareSizesIcon size={17} />
+            <span>Compare sizes or log fit outcome →</span>
           </Link>
         </div>
 

@@ -30,13 +30,21 @@ const CSP_HEADER =
 function startStaticServer() {
   const server = http.createServer((req, res) => {
     const rawUrl = (req.url || "/").split("?")[0];
-    const safePath = path.normalize(rawUrl).replace(/^(\.\.[/\\])+/, "");
-    const routeFile = safePath === "/" ? "landing.html" : safePath === "/signin" ? "signin.html" : safePath;
-    let filePath = path.join(DIST_DIR, routeFile);
-    if ((safePath === "/" || safePath === "/signin") && !fs.existsSync(filePath)) {
-      filePath = path.join(DIST_DIR, "index.html");
+    const posixPath = path.posix.normalize(rawUrl.replace(/\\/g, "/")).replace(/^(\.\.\/)+/, "");
+    const routeFile =
+      posixPath === "/"
+        ? "landing.html"
+        : posixPath === "/signin"
+          ? "signin.html"
+          : posixPath.replace(/^\/+/, "");
+    const distRoot = path.resolve(DIST_DIR);
+    let filePath = path.resolve(distRoot, routeFile);
+    if (!filePath.startsWith(distRoot)) {
+      filePath = path.join(distRoot, "index.html");
+    } else if ((posixPath === "/" || posixPath === "/signin") && !fs.existsSync(filePath)) {
+      filePath = path.join(distRoot, "index.html");
     } else if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-      filePath = path.join(DIST_DIR, "index.html");
+      filePath = path.join(distRoot, "index.html");
     }
 
     const ext = path.extname(filePath);
@@ -83,10 +91,13 @@ async function auditRoute(chromePort, baseUrl, routePath) {
   console.log(
     `  Perf: ${scores.performance} | A11y: ${scores.accessibility} | Best Practices: ${scores.bestPractices} | SEO: ${scores.seo}`
   );
-  const lcpNode = audits["largest-contentful-paint-element"]?.details?.items?.[0]?.items?.[0]?.node?.snippet
-    || audits["largest-contentful-paint-element"]?.details?.items?.[0]?.node?.snippet
-    || "";
-  console.log(`  FCP: ${scores.fcpMs} ms | LCP: ${scores.lcpMs} ms | CLS: ${scores.cls}${lcpNode ? ` | LCP node: ${lcpNode.slice(0, 80)}` : ""}`);
+  const lcpNode =
+    audits["largest-contentful-paint-element"]?.details?.items?.[0]?.items?.[0]?.node?.snippet ||
+    audits["largest-contentful-paint-element"]?.details?.items?.[0]?.node?.snippet ||
+    "";
+  console.log(
+    `  FCP: ${scores.fcpMs} ms | LCP: ${scores.lcpMs} ms | CLS: ${scores.cls}${lcpNode ? ` | LCP node: ${lcpNode.slice(0, 80)}` : ""}`
+  );
 
   const failures = [];
   if (scores.performance < 90) failures.push(`Performance ${scores.performance} < 90`);

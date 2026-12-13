@@ -2,6 +2,12 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { AppShell } from "../components/AppShell";
 import {
+  CompareSizesIcon,
+  FindSizeIcon,
+  FitProfileIcon,
+  WishlistBookmarkIcon,
+} from "../components/icons/FitCheckIcons";
+import {
   v1Api,
   type FeedbackArea,
   type FeedbackOutcome,
@@ -153,17 +159,30 @@ export default function PersonalToolsPage() {
       </div>
 
       {error && (
-        <p
+        <div
           role="alert"
-          className="mb-5 rounded-[12px] bg-[var(--danger-bg)] px-4 py-3 text-[14px] text-[var(--danger-text)]"
+          className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[12px] bg-[var(--danger-bg)] px-4 py-3 text-[14px] text-[var(--danger-text)]"
         >
-          {error}
-        </p>
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setError(null);
+              void loadAll();
+            }}
+            className="inline-flex min-h-[36px] cursor-pointer items-center rounded-[8px] border border-current px-3 text-[12px] font-bold"
+          >
+            Retry
+          </button>
+        </div>
       )}
 
       {authenticated === false ? (
         <div className="rounded-[18px] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--card-shadow)]">
-          <h2 className="font-display text-[28px] font-bold">Sign in to access saved tools</h2>
+          <div className="inline-flex h-10 w-10 items-center justify-center rounded-[10px] bg-[var(--mist)] text-[var(--forest)]">
+            <FitProfileIcon size={22} />
+          </div>
+          <h2 className="font-display mt-3 text-[28px] font-bold">Sign in to access saved tools</h2>
           <p className="mt-2 max-w-xl text-[15px] text-[var(--muted)]">
             Guest sessions keep links and charts running right away. Sign in or create an account to
             persist saved profiles, wishlist items, comparison history, and revocable share links.
@@ -190,15 +209,19 @@ export default function PersonalToolsPage() {
             aria-labelledby="profiles-heading"
             className="rounded-[16px] border border-[var(--line)] bg-[var(--surface)] p-5 shadow-[var(--card-shadow)]"
           >
-            <h2 id="profiles-heading" className="font-display text-[26px] font-bold">
-              Saved Profiles &amp; Brand Memory
+            <h2
+              id="profiles-heading"
+              className="font-display inline-flex items-center gap-2 text-[26px] font-bold"
+            >
+              <FitProfileIcon size={22} className="text-[var(--forest)]" />
+              <span>Saved Profiles &amp; Brand Memory</span>
             </h2>
 
             <form
               onSubmit={handleCreateProfile}
-              className="mt-4 grid gap-3 rounded-[12px] border border-[var(--line)] bg-[var(--paper)] p-4 sm:grid-cols-3"
+              className="mt-4 grid gap-3 rounded-[12px] border border-[var(--line)] bg-[var(--paper)] p-4 lg:grid-cols-3"
             >
-              <div>
+              <div className="min-w-0">
                 <label
                   htmlFor="prof-name"
                   className="block text-[12px] font-bold uppercase text-[var(--muted)]"
@@ -211,23 +234,23 @@ export default function PersonalToolsPage() {
                   value={profName}
                   onChange={(e) => setProfName(e.target.value)}
                   placeholder="e.g. Me"
-                  className="mt-1 h-[44px] w-full rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[14px]"
+                  className="mt-1 h-[44px] w-full min-w-0 rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[14px]"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label
                   htmlFor="prof-chest"
                   className="block text-[12px] font-bold uppercase text-[var(--muted)]"
                 >
                   Chest ({profUnit})
                 </label>
-                <div className="mt-1 flex gap-2">
+                <div className="mt-1 flex flex-wrap gap-2">
                   <input
                     id="prof-chest"
                     type="number"
                     value={profChest}
                     onChange={(e) => setProfChest(e.target.value)}
-                    className="tabular-nums h-[44px] w-24 rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[14px]"
+                    className="tabular-nums h-[44px] min-w-[76px] flex-1 rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[14px]"
                   />
                   <select
                     aria-label="Profile unit"
@@ -250,31 +273,31 @@ export default function PersonalToolsPage() {
                   </select>
                 </div>
               </div>
-              <div>
+              <div className="min-w-0">
                 <label
                   htmlFor="prof-brand"
                   className="block text-[12px] font-bold uppercase text-[var(--muted)]"
                 >
                   Known brand size
                 </label>
-                <div className="mt-1 flex gap-2">
+                <div className="mt-1 flex flex-wrap gap-2">
                   <input
                     id="prof-brand"
                     value={brandName}
                     onChange={(e) => setBrandName(e.target.value)}
                     placeholder="Brand"
-                    className="h-[44px] flex-1 rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[13px]"
+                    className="h-[44px] min-w-[100px] flex-1 rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[13px]"
                   />
                   <input
                     aria-label="Known size label"
                     value={brandSize}
                     onChange={(e) => setBrandSize(e.target.value)}
                     placeholder="L"
-                    className="h-[44px] w-14 rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-2 text-center font-bold"
+                    className="h-[44px] w-14 shrink-0 rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-2 text-center font-bold"
                   />
                   <button
                     type="submit"
-                    className="h-[44px] cursor-pointer rounded-[10px] bg-[var(--forest)] px-4 text-[13px] font-semibold text-[var(--forest-ink)]"
+                    className="h-[44px] shrink-0 cursor-pointer rounded-[10px] bg-[var(--forest)] px-4 text-[13px] font-semibold text-[var(--forest-ink)]"
                   >
                     Save
                   </button>
@@ -310,7 +333,10 @@ export default function PersonalToolsPage() {
                 </div>
               ))}
               {profiles.length === 0 && (
-                <p className="text-[14px] text-[var(--muted)]">No saved profiles yet.</p>
+                <div className="flex items-center gap-2.5 text-[14px] text-[var(--muted)] sm:col-span-2">
+                  <FitProfileIcon size={20} className="text-[var(--forest)]" />
+                  <p>No saved profiles yet.</p>
+                </div>
               )}
             </div>
           </section>
@@ -321,8 +347,12 @@ export default function PersonalToolsPage() {
               aria-labelledby="compare-heading"
               className="rounded-[16px] border border-[var(--forest)]/40 bg-[var(--surface)] p-5 shadow-[var(--card-shadow)]"
             >
-              <h2 id="compare-heading" className="font-display text-[26px] font-bold">
-                Side-by-Side Comparison
+              <h2
+                id="compare-heading"
+                className="font-display inline-flex items-center gap-2 text-[26px] font-bold"
+              >
+                <CompareSizesIcon size={22} active className="text-[var(--forest)]" />
+                <span>Compare sizes — Side-by-Side</span>
               </h2>
               <div className="mt-4 grid gap-4 md:grid-cols-2">
                 {compareDetails.map((rec) => (
@@ -360,8 +390,12 @@ export default function PersonalToolsPage() {
             aria-labelledby="history-heading"
             className="rounded-[16px] border border-[var(--line)] bg-[var(--surface)] p-5 shadow-[var(--card-shadow)]"
           >
-            <h2 id="history-heading" className="font-display text-[26px] font-bold">
-              History, Compare &amp; &ldquo;Did it fit?&rdquo; Feedback
+            <h2
+              id="history-heading"
+              className="font-display inline-flex items-center gap-2 text-[26px] font-bold"
+            >
+              <CompareSizesIcon size={22} className="text-[var(--forest)]" />
+              <span>History, Compare sizes &amp; &ldquo;Did it fit?&rdquo; Feedback</span>
             </h2>
 
             <div className="mt-4 space-y-3">
@@ -392,13 +426,14 @@ export default function PersonalToolsPage() {
                           type="button"
                           onClick={() => void handleToggleCompare(rec.id)}
                           aria-pressed={isComparing}
-                          className={`min-h-[40px] cursor-pointer rounded-[10px] border px-3 text-[12px] font-semibold ${
+                          className={`inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-[10px] border px-3 text-[12px] font-semibold ${
                             isComparing
                               ? "border-[var(--forest)] bg-[var(--forest)] text-[var(--forest-ink)]"
                               : "border-[var(--line)] bg-[var(--surface)]"
                           }`}
                         >
-                          {isComparing ? "Selected to compare" : "Compare"}
+                          <CompareSizesIcon size={16} active={isComparing} />
+                          <span>{isComparing ? "Comparing" : "Compare sizes"}</span>
                         </button>
 
                         {rec.best_size && !activeShare && (
@@ -463,13 +498,16 @@ export default function PersonalToolsPage() {
               })}
 
               {history.length === 0 && (
-                <p className="text-[14px] text-[var(--muted)]">
-                  No recommendations recorded under your account yet. Check a product in the{" "}
-                  <Link to="/app" className="font-semibold text-[var(--forest)] underline">
-                    Workspace
-                  </Link>
-                  .
-                </p>
+                <div className="flex items-center gap-2.5 text-[14px] text-[var(--muted)]">
+                  <FindSizeIcon size={20} className="text-[var(--forest)]" />
+                  <p>
+                    No recommendations recorded under your account yet. Check a product in the{" "}
+                    <Link to="/app" className="font-semibold text-[var(--forest)] underline">
+                      Workspace
+                    </Link>
+                    .
+                  </p>
+                </div>
               )}
             </div>
           </section>
@@ -479,8 +517,12 @@ export default function PersonalToolsPage() {
             aria-labelledby="wishlist-heading"
             className="rounded-[16px] border border-[var(--line)] bg-[var(--surface)] p-5 shadow-[var(--card-shadow)]"
           >
-            <h2 id="wishlist-heading" className="font-display text-[26px] font-bold">
-              Saved Wishlist
+            <h2
+              id="wishlist-heading"
+              className="font-display inline-flex items-center gap-2 text-[26px] font-bold"
+            >
+              <WishlistBookmarkIcon size={22} saved className="text-[var(--forest)]" />
+              <span>Saved Wishlist</span>
             </h2>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               {wishlist.map((prod) => (
@@ -494,7 +536,11 @@ export default function PersonalToolsPage() {
                   </div>
                   <div className="flex gap-2">
                     <Link
-                      to={`/app?sample=${prod.product_id}`}
+                      to={
+                        prod.is_sample
+                          ? `/app?sample=${prod.product_id}`
+                          : `/app?product=${prod.product_id}`
+                      }
                       className="inline-flex min-h-[38px] items-center rounded-[10px] bg-[var(--forest)] px-3 text-[12px] font-semibold text-[var(--forest-ink)]"
                     >
                       Open
@@ -502,11 +548,16 @@ export default function PersonalToolsPage() {
                     <button
                       type="button"
                       onClick={() =>
-                        v1Api
+                        void v1Api
                           .removeWishlist(prod.product_id)
                           .then(() =>
                             setWishlist((prev) =>
                               prev.filter((x) => x.product_id !== prod.product_id)
+                            )
+                          )
+                          .catch((err) =>
+                            setError(
+                              err instanceof Error ? err.message : "Could not remove wishlist item."
                             )
                           )
                       }
@@ -518,9 +569,10 @@ export default function PersonalToolsPage() {
                 </div>
               ))}
               {wishlist.length === 0 && (
-                <p className="text-[14px] text-[var(--muted)]">
-                  No garments saved to your wishlist yet.
-                </p>
+                <div className="flex items-center gap-2.5 text-[14px] text-[var(--muted)] sm:col-span-2">
+                  <WishlistBookmarkIcon size={20} className="text-[var(--forest)]" />
+                  <p>No garments saved to your wishlist yet.</p>
+                </div>
               )}
             </div>
           </section>

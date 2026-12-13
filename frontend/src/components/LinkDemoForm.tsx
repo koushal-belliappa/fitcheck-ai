@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { saveWorkspaceSnapshot } from "../lib/workspaceStorage";
+import { FindSizeIcon } from "./icons/FitCheckIcons";
 
 export const SAMPLE_PRODUCT_URL = "https://sample.fitcheck.example/items/sample-tee-a";
 
@@ -93,9 +94,10 @@ export function LinkDemoForm({ variant = "hero", onTrySamples }: LinkDemoFormPro
 
         <button
           type="submit"
-          className="inline-flex h-[52px] shrink-0 cursor-pointer items-center justify-center rounded-[14px] bg-[var(--forest)] px-6 text-[15px] font-semibold text-[var(--forest-ink)] transition-colors hover:bg-[var(--forest-hover)]"
+          className="inline-flex h-[52px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-[14px] bg-[var(--forest)] px-6 text-[15px] font-semibold text-[var(--forest-ink)] transition-colors hover:bg-[var(--forest-hover)]"
         >
-          Find my size
+          <FindSizeIcon size={18} />
+          <span>Find my size</span>
         </button>
       </div>
 

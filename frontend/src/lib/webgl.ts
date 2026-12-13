@@ -60,11 +60,23 @@ export function supportsWebGL(): boolean {
   }
   try {
     const canvas = document.createElement("canvas");
-    return Boolean(
-      canvas.getContext("webgl2", { failIfMajorPerformanceCaveat: true }) ||
+    const gl = (canvas.getContext("webgl2", { failIfMajorPerformanceCaveat: true }) ||
       canvas.getContext("webgl", { failIfMajorPerformanceCaveat: true }) ||
-      canvas.getContext("experimental-webgl")
-    );
+      canvas.getContext("experimental-webgl", {
+        failIfMajorPerformanceCaveat: true,
+      })) as WebGLRenderingContext | null;
+    if (!gl) {
+      return false;
+    }
+    const debugInfo = gl.getExtension("WEBGL_debug_renderer_info");
+    const renderer = debugInfo
+      ? String(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) || "")
+      : String(gl.getParameter(gl.RENDERER) || "");
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    if (/swiftshader|llvmpipe|software|mesa offscreen|lavapipe|subzero/i.test(renderer)) {
+      return false;
+    }
+    return true;
   } catch {
     return false;
   }
@@ -99,4 +111,57 @@ export function useSceneCapabilities(): SceneCapabilities {
   }, []);
 
   return caps;
+}
+
+/**
+ * Defer lazy WebGL mount past first paint so hero text, form controls, and LCP settle cleanly.
+ */
+export function schedule3DActivation(
+  onActivate: () => void,
+  { includeScroll = false }: { includeScroll?: boolean } = {}
+): () => void {
+  let activated = false;
+  let loadTimerId: number | undefined;
+
+  const activate = () => {
+    if (activated) return;
+    activated = true;
+    onActivate();
+    cleanup();
+  };
+
+  const scheduleAfterLoad = () => {
+    // Wait until after the initial load/TTI quiet window unless the user interacts sooner.
+    loadTimerId = window.setTimeout(activate, 4500);
+  };
+
+  const cleanup = () => {
+    window.removeEventListener("pointerdown", activate);
+    window.removeEventListener("pointermove", activate);
+    window.removeEventListener("touchstart", activate);
+    window.removeEventListener("keydown", activate);
+    window.removeEventListener("load", scheduleAfterLoad);
+    if (includeScroll) {
+      window.removeEventListener("scroll", activate);
+    }
+    if (loadTimerId !== undefined) {
+      window.clearTimeout(loadTimerId);
+    }
+  };
+
+  window.addEventListener("pointerdown", activate, { passive: true, once: true });
+  window.addEventListener("pointermove", activate, { passive: true, once: true });
+  window.addEventListener("touchstart", activate, { passive: true, once: true });
+  window.addEventListener("keydown", activate, { passive: true, once: true });
+  if (includeScroll) {
+    window.addEventListener("scroll", activate, { passive: true, once: true });
+  }
+
+  if (document.readyState === "complete") {
+    scheduleAfterLoad();
+  } else {
+    window.addEventListener("load", scheduleAfterLoad, { once: true });
+  }
+
+  return cleanup;
 }

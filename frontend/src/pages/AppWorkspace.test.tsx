@@ -14,6 +14,7 @@ function bindMockApiToSingleton() {
     login: mock.login.bind(mock),
     logout: mock.logout.bind(mock),
     getSampleProducts: mock.getSampleProducts.bind(mock),
+    getProduct: mock.getProduct.bind(mock),
     resolveProduct: mock.resolveProduct.bind(mock),
     createManualProduct: mock.createManualProduct.bind(mock),
     scanProductChart: mock.scanProductChart.bind(mock),
@@ -96,10 +97,14 @@ describe("AppHomePage end-to-end flows", () => {
       screen.getByText(/Body chart \(cm, circumference, normalized 97–101 cm chest\): M covers/)
     ).toBeInTheDocument();
 
-    // Liquid capsule preference switch -> Relaxed
+    // Liquid capsule preference switch -> Relaxed also widens the waist silhouette
     const relaxedRadio = screen.getByRole("radio", { name: /Relaxed/ });
     fireEvent.click(relaxedRadio);
     expect(relaxedRadio).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("fit-waist-outline")).toHaveAttribute(
+      "data-fit-preference",
+      "relaxed"
+    );
 
     // Wishlist button DOES NOT mark Saved while guest; instead shows sign-in prompt
     const wishBtn = screen.getByRole("button", { name: "Save item to wishlist" });
@@ -111,9 +116,9 @@ describe("AppHomePage end-to-end flows", () => {
 
     // Navigate to Sign in, register, and verify return restores workspace inputs & wishlist now persists
     fireEvent.click(screen.getByRole("link", { name: "Sign in & return here" }));
-    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Need an account?" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create an account" }));
     fireEvent.input(screen.getByLabelText("Email"), { target: { value: "shopper@example.com" } });
     fireEvent.input(screen.getByLabelText("Password"), { target: { value: "password123" } });
     fireEvent.click(screen.getByRole("button", { name: "Create account & return" }));
@@ -124,10 +129,11 @@ describe("AppHomePage end-to-end flows", () => {
     expect((screen.getByLabelText(/Chest circumference/) as HTMLInputElement).value).toBe("100");
     expect(screen.getByTestId("recommended-size-badge")).toHaveTextContent("L");
 
-    // Now signed in -> wishlist button transitions to Saved ONLY after API resolves
+    // Now signed in -> wishlist button transitions to Saved ONLY after API resolves & announces cleanly
     fireEvent.click(screen.getByRole("button", { name: "Save item to wishlist" }));
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Saved" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("status")).toHaveTextContent("Saved to wishlist.");
     });
   });
 
@@ -170,5 +176,47 @@ describe("AppHomePage end-to-end flows", () => {
     await waitFor(() => {
       expect(screen.getByText(/Style suggestions/)).toBeInTheDocument();
     });
+  });
+
+  it("shows a visible Retry action when the backend is unreachable and recovers on retry", async () => {
+    const sampleStub = {
+      product_id: "sample-tee-a",
+      title: "Sample Tee A — Evergreen Cotton Crew",
+      brand: "Sample Loom Co.",
+      variant: "Evergreen / Regular Crew",
+      image_url: "/brand/sample-shirt-a.svg",
+      chart_status: "ready" as const,
+      required_measurements: ["chest" as const],
+      source_kind: "sample" as const,
+      tryon_supported: true,
+      is_sample: true,
+      chart_preview: {
+        chart_kind: "body" as const,
+        unit: "cm" as const,
+        measurement_basis: "circumference" as const,
+        source: "sample_seed",
+        rows: [
+          { size_label: "S", chest_min: 92, chest_max: 96 },
+          { size_label: "M", chest_min: 97, chest_max: 101 },
+          { size_label: "L", chest_min: 102, chest_max: 106 },
+        ],
+      },
+    };
+    const spy = vi
+      .spyOn(v1Api, "getSampleProducts")
+      .mockRejectedValueOnce(new Error("Could not reach the FitCheck server."))
+      .mockResolvedValue([sampleStub]);
+
+    renderWorkspace("/app");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not reach the FitCheck server.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Sample Tee A — Evergreen Cotton Crew/)).toBeInTheDocument();
+    });
+    expect(spy).toHaveBeenCalledTimes(2);
   });
 });

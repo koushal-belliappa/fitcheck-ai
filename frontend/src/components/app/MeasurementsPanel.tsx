@@ -2,11 +2,14 @@ import { useState, type FormEvent } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { Link } from "react-router-dom";
 import type { FitPreference, ProductSummary, Profile, UnitSystem } from "../../lib/v1Api";
+import { MeasurementsIcon } from "../icons/FitCheckIcons";
 
 export interface MeasurementsPanelProps {
   product: ProductSummary | null;
   chest: string;
   onChestChange: (val: string) => void;
+  extraMeasurements?: Partial<Record<"shoulder" | "sleeve" | "length", string>>;
+  onExtraMeasurementChange?: (dim: "shoulder" | "sleeve" | "length", val: string) => void;
   unit: UnitSystem;
   onUnitSwitch: (nextUnit: UnitSystem) => void;
   preference: FitPreference;
@@ -25,10 +28,39 @@ const PREF_OPTIONS: Array<{ id: FitPreference; label: string; hint: string }> = 
   { id: "relaxed", label: "Relaxed", hint: "Extra drape" },
 ];
 
+const SECONDARY_DIM_META: Record<
+  "shoulder" | "sleeve" | "length",
+  { label: string; placeholderCm: string; placeholderIn: string; minCm: number; maxCm: number }
+> = {
+  shoulder: {
+    label: "Shoulder width",
+    placeholderCm: "46",
+    placeholderIn: "18.1",
+    minCm: 25,
+    maxCm: 75,
+  },
+  sleeve: {
+    label: "Sleeve length",
+    placeholderCm: "21",
+    placeholderIn: "8.3",
+    minCm: 10,
+    maxCm: 95,
+  },
+  length: {
+    label: "Back / torso length",
+    placeholderCm: "71",
+    placeholderIn: "28",
+    minCm: 35,
+    maxCm: 120,
+  },
+};
+
 export function MeasurementsPanel({
   product,
   chest,
   onChestChange,
+  extraMeasurements = {},
+  onExtraMeasurementChange,
   unit,
   onUnitSwitch,
   preference,
@@ -56,8 +88,12 @@ export function MeasurementsPanel({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="text-[12px] font-bold tracking-wider text-[var(--forest)] uppercase">
-            2. Measurements &amp; Fit Preference
+          <p className="inline-flex items-center gap-1.5 text-[12px] font-bold tracking-wider text-[var(--forest)] uppercase">
+            <MeasurementsIcon
+              size={16}
+              spread={preference === "snug" ? -1 : preference === "relaxed" ? 1 : 0}
+            />
+            <span>2. Measurements &amp; Fit Preference</span>
           </p>
           <h2
             id="measurements-heading"
@@ -140,9 +176,10 @@ export function MeasurementsPanel({
                 type="button"
                 aria-expanded={showGuide}
                 onClick={() => setShowGuide((v) => !v)}
-                className="inline-flex min-h-[36px] cursor-pointer items-center text-[13px] font-semibold text-[var(--forest)] underline underline-offset-4"
+                className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 text-[13px] font-semibold text-[var(--forest)] underline underline-offset-4"
               >
-                {showGuide ? "Hide guide" : "How to measure"}
+                <MeasurementsIcon size={16} active={showGuide} />
+                <span>{showGuide ? "Hide guide" : "How to measure"}</span>
               </button>
             </div>
 
@@ -156,7 +193,7 @@ export function MeasurementsPanel({
                 value={chest}
                 onChange={(e) => onChestChange(e.target.value)}
                 placeholder={unit === "cm" ? "100" : "39.4"}
-                className="tabular-nums h-[52px] flex-1 rounded-[12px] border border-[var(--field-border)] bg-[var(--paper)] px-4 text-[16px] font-semibold text-[var(--ink)]"
+                className="tabular-nums h-[52px] min-w-0 flex-1 rounded-[12px] border border-[var(--field-border)] bg-[var(--paper)] px-4 text-[16px] font-semibold text-[var(--ink)]"
               />
               <span className="inline-flex h-[52px] min-w-[52px] items-center justify-center rounded-[12px] border border-[var(--line)] bg-[var(--paper)] text-[14px] font-bold text-[var(--muted)]">
                 {unit}
@@ -187,11 +224,73 @@ export function MeasurementsPanel({
           </div>
         )}
 
-        {/* Smoked-glass liquid capsule selector for Snug / Regular / Relaxed */}
+        {(["shoulder", "sleeve", "length"] as const)
+          .filter((dim) => reqDims.includes(dim))
+          .map((dim) => {
+            const meta = SECONDARY_DIM_META[dim];
+            return (
+              <div key={dim}>
+                <label
+                  htmlFor={`${dim}-input`}
+                  className="block text-[14px] font-semibold text-[var(--ink)]"
+                >
+                  {meta.label} ({unit})
+                </label>
+                <div className="mt-1.5 flex items-center gap-2">
+                  <input
+                    id={`${dim}-input`}
+                    type="number"
+                    step="0.1"
+                    min={unit === "cm" ? meta.minCm : Math.round(meta.minCm / 2.54)}
+                    max={unit === "cm" ? meta.maxCm : Math.round(meta.maxCm / 2.54)}
+                    value={extraMeasurements[dim] ?? ""}
+                    onChange={(e) => onExtraMeasurementChange?.(dim, e.target.value)}
+                    placeholder={unit === "cm" ? meta.placeholderCm : meta.placeholderIn}
+                    className="tabular-nums h-[48px] flex-1 rounded-[12px] border border-[var(--field-border)] bg-[var(--paper)] px-4 text-[15px] font-semibold text-[var(--ink)]"
+                  />
+                  <span className="inline-flex h-[48px] min-w-[52px] items-center justify-center rounded-[12px] border border-[var(--line)] bg-[var(--paper)] text-[14px] font-bold text-[var(--muted)]">
+                    {unit}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+
+        {/* Smoked-glass liquid capsule selector for Snug / Regular / Relaxed + responsive shirt waist outline */}
         <div>
-          <p id="fit-pref-label" className="text-[14px] font-semibold text-[var(--ink)]">
-            Fit preference
-          </p>
+          <div className="flex items-center justify-between gap-3">
+            <p id="fit-pref-label" className="text-[14px] font-semibold text-[var(--ink)]">
+              Fit preference
+            </p>
+            <div className="flex items-center gap-2 text-[12px] font-medium text-[var(--muted)]">
+              <svg
+                width="30"
+                height="30"
+                viewBox="0 0 36 36"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                data-testid="fit-waist-outline"
+                data-fit-preference={preference}
+                className="text-[var(--forest)]"
+              >
+                <path
+                  d={
+                    preference === "snug"
+                      ? "M13 6 L7 10 L9 15 L12.5 13.5 Q14.5 21 13 30 L23 30 Q21.5 21 23.5 13.5 L27 15 L29 10 L23 6 Q18 9.5 13 6 Z"
+                      : preference === "relaxed"
+                        ? "M13 6 L6.5 10 L8.5 15.5 L12 14 Q10 22 10.5 30 L25.5 30 Q26 22 24 14 L27.5 15.5 L29.5 10 L23 6 Q18 9.5 13 6 Z"
+                        : "M13 6 L7 10 L9 15 L12 13.8 L12 30 L24 30 L24 13.8 L27 15 L29 10 L23 6 Q18 9.5 13 6 Z"
+                  }
+                  className="transition-all duration-200 motion-reduce:transition-none"
+                />
+              </svg>
+              <span className="capitalize">{preference} cut</span>
+            </div>
+          </div>
           <div
             role="radiogroup"
             aria-labelledby="fit-pref-label"

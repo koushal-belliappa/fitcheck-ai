@@ -101,4 +101,45 @@ test.describe("Fitting Table Landing Page", () => {
     await page.keyboard.press("Enter");
     await expect(page.locator("#faq-trigger-no-chart")).toHaveAttribute("aria-expanded", "true");
   });
+
+  test("FitBackground stays non-blocking on 360px/desktop in light/dark themes and reverses cleanly on scroll", async ({
+    page,
+  }) => {
+    for (const width of [360, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto("/");
+
+      for (const expectedTheme of ["light", "dark"] as const) {
+        await expect(page.locator("html")).toHaveAttribute("data-theme", expectedTheme);
+
+        const bg = page.getByTestId("fit-background-hero");
+        await expect(bg).toBeAttached();
+        await expect(bg).toHaveAttribute("aria-hidden", "true");
+        const pointerEvents = await bg.evaluate((el) => getComputedStyle(el).pointerEvents);
+        expect(pointerEvents).toBe("none");
+
+        // Scroll down toward sample section and reverse smoothly back up
+        await page.evaluate(() => window.scrollTo(0, 420));
+        await page.waitForTimeout(80);
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.waitForTimeout(80);
+
+        // URL input and Find my size CTA remain unobstructed and keyboard-focusable
+        const input = page.getByPlaceholder("Paste a link from a shopping site").first();
+        await input.click();
+        await expect(input).toBeFocused();
+        const findBtn = page.getByRole("button", { name: "Find my size" }).first();
+        await findBtn.focus();
+        await expect(findBtn).toBeFocused();
+
+        if (expectedTheme === "light") {
+          const toggle = page.getByRole("button", { name: /Switch to dark mode/ }).first();
+          await toggle.click();
+        } else {
+          const toggle = page.getByRole("button", { name: /Switch to light mode/ }).first();
+          await toggle.click();
+        }
+      }
+    }
+  });
 });

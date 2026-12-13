@@ -1,6 +1,11 @@
 import { Canvas, useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
+import {
+  createCottonWeaveBumpTexture,
+  createLensHighlightRimGeometry,
+  createSmokedLensGeometry,
+} from "./fittingLens3D";
 
 function createHangerShirtGeometry(): THREE.ExtrudeGeometry {
   const s = new THREE.Shape();
@@ -32,7 +37,15 @@ function HangerSettleGarment({ active }: { active: boolean }) {
   const groupRef = useRef<THREE.Group>(null);
   const elapsedRef = useRef(0);
 
+  const railGeom = useMemo(() => {
+    const geom = new THREE.CylinderGeometry(0.024, 0.024, 3.6, 12);
+    geom.rotateZ(Math.PI / 2);
+    return geom;
+  }, []);
   const shirtGeom = useMemo(() => createHangerShirtGeometry(), []);
+  const cottonBumpTex = useMemo(() => createCottonWeaveBumpTexture(), []);
+  const lensGeom = useMemo(() => createSmokedLensGeometry(), []);
+  const lensRimGeom = useMemo(() => createLensHighlightRimGeometry(), []);
   const hookGeom = useMemo(() => {
     const curve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(-0.7, 0.84, 0),
@@ -44,11 +57,34 @@ function HangerSettleGarment({ active }: { active: boolean }) {
   const tapeGeom = useMemo(() => new THREE.BoxGeometry(1.22, 0.14, 0.3), []);
 
   const shirtMat = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: "#123D32", roughness: 0.72 }),
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: "#123D32",
+        roughness: 0.72,
+        bumpMap: cottonBumpTex,
+        bumpScale: 0.016,
+      }),
+    [cottonBumpTex]
+  );
+  const lensMat = useMemo(
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: "#0C1815",
+        transparent: true,
+        opacity: 0.26,
+        roughness: 0.08,
+        clearcoat: 1,
+        clearcoatRoughness: 0.06,
+        depthWrite: false,
+      }),
     []
   );
-  const hookMat = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: "#8B663D", roughness: 0.55 }),
+  const lensRimMat = useMemo(
+    () => new THREE.MeshBasicMaterial({ color: "#DDEEE9", transparent: true, opacity: 0.65 }),
+    []
+  );
+  const brassMat = useMemo(
+    () => new THREE.MeshStandardMaterial({ color: "#DFB44D", metalness: 0.55, roughness: 0.32 }),
     []
   );
   const tapeMat = useMemo(
@@ -58,14 +94,33 @@ function HangerSettleGarment({ active }: { active: boolean }) {
 
   useEffect(() => {
     return () => {
+      railGeom.dispose();
       shirtGeom.dispose();
+      cottonBumpTex.dispose();
+      lensGeom.dispose();
+      lensRimGeom.dispose();
+      lensMat.dispose();
+      lensRimMat.dispose();
       hookGeom.dispose();
       tapeGeom.dispose();
       shirtMat.dispose();
-      hookMat.dispose();
+      brassMat.dispose();
       tapeMat.dispose();
     };
-  }, [hookGeom, hookMat, shirtGeom, shirtMat, tapeGeom, tapeMat]);
+  }, [
+    brassMat,
+    cottonBumpTex,
+    hookGeom,
+    lensGeom,
+    lensMat,
+    lensRimGeom,
+    lensRimMat,
+    railGeom,
+    shirtGeom,
+    shirtMat,
+    tapeGeom,
+    tapeMat,
+  ]);
 
   useFrame((_, delta) => {
     if (!active || !groupRef.current) return;
@@ -79,19 +134,27 @@ function HangerSettleGarment({ active }: { active: boolean }) {
 
   return (
     <>
-      <ambientLight intensity={1.1} color="#FFFDF7" />
-      <directionalLight position={[2.2, 3.2, 3.5]} intensity={1.45} color="#FFF9EB" />
+      <ambientLight intensity={0.9} color="#DDF5ED" />
+      <directionalLight position={[-2.6, 3.4, 3.0]} intensity={1.4} color="#FFF8EA" />
+      <pointLight position={[-1.8, -0.8, 2.2]} intensity={1.2} color="#8B5CF6" />
+      <mesh geometry={railGeom} material={brassMat} position={[0, 1.24, 0]} />
       <group ref={groupRef} position={[0, -0.05, 0]}>
-        <mesh geometry={hookGeom} material={hookMat} />
+        <mesh geometry={hookGeom} material={brassMat} />
         <mesh geometry={shirtGeom} material={shirtMat} />
         <mesh geometry={tapeGeom} material={tapeMat} position={[0, 0.06, 0]} />
+        <group position={[-0.44, 0.22, 0.34]} rotation={[0.04, 0.08, -0.18]} scale={0.78}>
+          <mesh geometry={lensGeom} material={lensMat} />
+          <mesh geometry={lensRimGeom} material={lensRimMat} />
+        </group>
       </group>
     </>
   );
 }
 
 export function TShirtScene3D() {
+  const containerRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(true);
+  const [inView, setInView] = useState(true);
 
   useEffect(() => {
     const onVis = () => setVisible(document.visibilityState === "visible");
@@ -99,15 +162,28 @@ export function TShirtScene3D() {
     return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
 
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const obs = new IntersectionObserver(
+      (entries) => setInView(entries[0]?.isIntersecting ?? true),
+      { threshold: 0.05 }
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
+
+  const active = visible && inView;
+
   return (
-    <div data-testid="signin-scene-3d" className="h-full w-full select-none">
+    <div ref={containerRef} data-testid="signin-scene-3d" className="h-full w-full select-none">
       <Canvas
-        dpr={[1, 1.75]}
-        frameloop={visible ? "always" : "never"}
+        dpr={[1, 1.5]}
+        frameloop={active ? "always" : "never"}
         camera={{ fov: 36, position: [0.35, 0.2, 3.5] }}
         gl={{ antialias: true, alpha: true }}
       >
-        <HangerSettleGarment active={visible} />
+        <HangerSettleGarment active={active} />
       </Canvas>
     </div>
   );

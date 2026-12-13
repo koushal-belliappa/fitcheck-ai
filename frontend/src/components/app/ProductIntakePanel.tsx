@@ -1,4 +1,5 @@
 import { useState, type ChangeEvent, type FormEvent } from "react";
+import { FindSizeIcon } from "../icons/FitCheckIcons";
 import {
   v1Api,
   type ChartKind,
@@ -17,7 +18,7 @@ export interface ProductIntakePanelProps {
 }
 
 const DEFAULT_EDITABLE_ROWS: ChartRowSpec[] = [
-  { size_label: "S", chest_min: 91, chest_max: 96 },
+  { size_label: "S", chest_min: 92, chest_max: 96 },
   { size_label: "M", chest_min: 97, chest_max: 101 },
   { size_label: "L", chest_min: 102, chest_max: 106 },
 ];
@@ -74,10 +75,17 @@ export function ProductIntakePanel({
     setResolving(true);
     onError(null);
     setEditingChart(false);
+    setScanWarnings([]);
     try {
       const samples = await v1Api.getSampleProducts();
       const match = samples.find((s) => s.product_id === sampleId) ?? samples[0];
       if (match) {
+        if (match.chart_preview) {
+          setChartKind(match.chart_preview.chart_kind);
+          setChartUnit(match.chart_preview.unit);
+          setBasis(match.chart_preview.measurement_basis);
+          setRows(match.chart_preview.rows);
+        }
         onUrlChange(`https://sample.fitcheck.example/items/${match.product_id}`);
         onProductReady(match);
       }
@@ -163,8 +171,9 @@ export function ProductIntakePanel({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="text-[12px] font-bold tracking-wider text-[var(--forest)] uppercase">
-            1. Garment Intake
+          <p className="inline-flex items-center gap-1.5 text-[12px] font-bold tracking-wider text-[var(--forest)] uppercase">
+            <FindSizeIcon size={16} />
+            <span>1. Garment Intake</span>
           </p>
           <h2 id="intake-heading" className="font-display text-[26px] font-bold text-[var(--ink)]">
             Product &amp; size chart
@@ -200,7 +209,7 @@ export function ProductIntakePanel({
           value={urlValue}
           onChange={(e) => onUrlChange(e.target.value)}
           placeholder="Paste a shopping URL (e.g. https://shop.example.org/products/heavy-crew-tee)"
-          className="h-[52px] flex-1 rounded-[12px] border border-[var(--field-border)] bg-[var(--paper)] px-4 text-[15px] text-[var(--ink)]"
+          className="h-[52px] min-w-0 flex-1 rounded-[12px] border border-[var(--field-border)] bg-[var(--paper)] px-4 text-[15px] text-[var(--ink)]"
         />
         <button
           type="submit"
@@ -224,9 +233,9 @@ export function ProductIntakePanel({
       {showManualCreate && (
         <form
           onSubmit={handleCreateManual}
-          className="mt-4 grid gap-3 rounded-[12px] border border-[var(--line)] bg-[var(--paper)] p-4 sm:grid-cols-3"
+          className="mt-4 grid gap-3 rounded-[12px] border border-[var(--line)] bg-[var(--paper)] p-4 sm:grid-cols-2"
         >
-          <div>
+          <div className="min-w-0">
             <label htmlFor="manual-brand" className="block text-[13px] font-semibold">
               Brand
             </label>
@@ -236,10 +245,10 @@ export function ProductIntakePanel({
               value={manualBrand}
               onChange={(e) => setManualBrand(e.target.value)}
               placeholder="e.g. Uniqlo"
-              className="mt-1 h-[44px] w-full rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[14px]"
+              className="mt-1 h-[44px] w-full min-w-0 rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[14px]"
             />
           </div>
-          <div>
+          <div className="min-w-0">
             <label htmlFor="manual-title" className="block text-[13px] font-semibold">
               Garment title
             </label>
@@ -249,24 +258,24 @@ export function ProductIntakePanel({
               value={manualTitle}
               onChange={(e) => setManualTitle(e.target.value)}
               placeholder="e.g. Heavyweight Crew Tee"
-              className="mt-1 h-[44px] w-full rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[14px]"
+              className="mt-1 h-[44px] w-full min-w-0 rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[14px]"
             />
           </div>
-          <div>
+          <div className="min-w-0 sm:col-span-2">
             <label htmlFor="manual-variant" className="block text-[13px] font-semibold">
               Color / variant
             </label>
-            <div className="mt-1 flex gap-2">
+            <div className="mt-1 flex flex-wrap gap-2">
               <input
                 id="manual-variant"
                 value={manualVariant}
                 onChange={(e) => setManualVariant(e.target.value)}
-                className="h-[44px] flex-1 rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[14px]"
+                className="h-[44px] min-w-0 flex-1 rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[14px]"
               />
               <button
                 type="submit"
                 disabled={resolving}
-                className="h-[44px] cursor-pointer rounded-[10px] bg-[var(--forest)] px-4 text-[13px] font-semibold text-[var(--forest-ink)]"
+                className="h-[44px] shrink-0 cursor-pointer rounded-[10px] bg-[var(--forest)] px-5 text-[13px] font-semibold text-[var(--forest-ink)] hover:bg-[var(--forest-hover)]"
               >
                 Create
               </button>
@@ -320,6 +329,98 @@ export function ProductIntakePanel({
               </button>
             )}
           </div>
+
+          {product.chart_preview && product.chart_preview.rows.length > 0 && !editingChart && (
+            <div className="mt-4 border-t border-[var(--line)] pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--muted)]">
+                <span className="font-semibold text-[var(--ink)]">
+                  Loaded size chart (
+                  {product.chart_preview.chart_kind === "body"
+                    ? "Body measurements"
+                    : "Garment dimensions"}
+                  )
+                </span>
+                <span>
+                  {product.chart_preview.unit} ·{" "}
+                  {product.chart_preview.measurement_basis.replace("_", " ")}
+                </span>
+              </div>
+              <div className="mt-2 overflow-x-auto">
+                <table className="w-full border-collapse text-left text-[13px]">
+                  <thead>
+                    <tr className="border-b border-[var(--line)] text-[var(--muted)]">
+                      <th className="py-1.5 pr-3">Size</th>
+                      <th className="py-1.5 pr-3">Chest ({product.chart_preview.unit})</th>
+                      {product.chart_preview.rows.some((r) => r.sleeve_min != null) && (
+                        <th className="py-1.5 pr-3">Sleeve ({product.chart_preview.unit})</th>
+                      )}
+                      {product.chart_preview.rows.some((r) => r.shoulder_min != null) && (
+                        <th className="py-1.5 pr-3">Shoulder ({product.chart_preview.unit})</th>
+                      )}
+                      {product.chart_preview.rows.some((r) => r.length_min != null) && (
+                        <th className="py-1.5 pr-3">Length ({product.chart_preview.unit})</th>
+                      )}
+                      {product.stock_by_size && <th className="py-1.5">Availability</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {product.chart_preview.rows.map((row) => {
+                      const inStock = product.stock_by_size?.[row.size_label];
+                      const showSleeve = product.chart_preview?.rows.some(
+                        (r) => r.sleeve_min != null
+                      );
+                      const showShoulder = product.chart_preview?.rows.some(
+                        (r) => r.shoulder_min != null
+                      );
+                      const showLength = product.chart_preview?.rows.some(
+                        (r) => r.length_min != null
+                      );
+                      return (
+                        <tr key={row.size_label} className="border-b border-[var(--line)]">
+                          <td className="py-1.5 pr-3 font-bold text-[var(--ink)]">
+                            {row.size_label}
+                          </td>
+                          <td className="tabular-nums py-1.5 pr-3">
+                            {row.chest_min ?? "?"}–{row.chest_max ?? "?"}
+                          </td>
+                          {showSleeve && (
+                            <td className="tabular-nums py-1.5 pr-3">
+                              {row.sleeve_min != null
+                                ? `${row.sleeve_min}–${row.sleeve_max ?? row.sleeve_min}`
+                                : "—"}
+                            </td>
+                          )}
+                          {showShoulder && (
+                            <td className="tabular-nums py-1.5 pr-3">
+                              {row.shoulder_min != null
+                                ? `${row.shoulder_min}–${row.shoulder_max ?? row.shoulder_min}`
+                                : "—"}
+                            </td>
+                          )}
+                          {showLength && (
+                            <td className="tabular-nums py-1.5 pr-3">
+                              {row.length_min != null
+                                ? `${row.length_min}–${row.length_max ?? row.length_min}`
+                                : "—"}
+                            </td>
+                          )}
+                          {product.stock_by_size && (
+                            <td className="py-1.5 text-[12px] text-[var(--muted)]">
+                              {inStock === false
+                                ? "Out of stock"
+                                : inStock === true
+                                  ? "In stock"
+                                  : "Unknown"}
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           {/* Needs chart / Screenshot OCR & manual chart confirmation table */}
           {(product.chart_status !== "ready" || editingChart) && !product.is_sample && (

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AppShell } from "../components/AppShell";
 import { MeasurementsPanel } from "../components/app/MeasurementsPanel";
@@ -6,6 +6,7 @@ import { ProductIntakePanel } from "../components/app/ProductIntakePanel";
 import { RecommendationLabelCard } from "../components/app/RecommendationLabelCard";
 import { TryOnStudio } from "../components/app/TryOnStudio";
 import {
+  V1ApiError,
   v1Api,
   type FitPreference,
   type ProductSummary,
@@ -28,6 +29,13 @@ export default function AppHomePage() {
   const [chest, setChest] = useState(
     () => searchParams.get("chest") || initialDraft.chest || "100"
   );
+  const [extraMeasurements, setExtraMeasurements] = useState<
+    Record<"shoulder" | "sleeve" | "length", string>
+  >({
+    shoulder: "",
+    sleeve: "",
+    length: "",
+  });
   const [unit, setUnit] = useState<UnitSystem>(() => initialDraft.unit);
   const canonicalChestCmRef = useRef<number | null>(
     Number.isFinite(Number(chest)) && Number(chest) > 0
@@ -55,6 +63,7 @@ export default function AppHomePage() {
   const [savingWishlist, setSavingWishlist] = useState(false);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [showTryOn, setShowTryOn] = useState(false);
+  const retryActionRef = useRef<(() => void) | null>(null);
 
   // Sync workspace state for login round-trip preservation
   useEffect(() => {
@@ -70,54 +79,70 @@ export default function AppHomePage() {
     });
   }, [urlValue, product, chest, unit, preference, selectedProfileId, recommendation]);
 
-  // Bootstrap session + optional URL / sample query parameters
-  useEffect(() => {
-    let cancelled = false;
-    const init = async () => {
+  const loadWorkspace = useCallback(
+    async (isCancelled: () => boolean = () => false) => {
+      setErrorMsg(null);
+      retryActionRef.current = () => {
+        void loadWorkspace();
+      };
       try {
         const sess = await v1Api.getSession();
-        if (cancelled) return;
+        if (isCancelled()) return;
         setAuthenticated(sess.authenticated);
         if (sess.authenticated) {
           const [profList, wishList] = await Promise.all([
             v1Api.listProfiles(),
             v1Api.getWishlist(),
           ]);
-          if (!cancelled) {
+          if (!isCancelled()) {
             setProfiles(profList);
             setWishlistIds(new Set(wishList.map((p) => p.product_id)));
           }
         }
       } catch {
-        // Defer error messaging to explicit actions.
+        // Backend session/product checks below will surface connectivity errors directly.
       }
 
+      const snap = loadWorkspaceSnapshot();
       const paramUrl = searchParams.get("url");
       const paramSample = searchParams.get("sample");
+      const paramProduct = searchParams.get("product");
       const paramRec = searchParams.get("rec");
 
       if (paramRec) {
         try {
           const loadedRec = await v1Api.getRecommendation(paramRec);
-          if (!cancelled) setRecommendation(loadedRec);
+          if (!isCancelled()) {
+            setRecommendation(loadedRec);
+            if (!paramUrl && !paramSample && !paramProduct) {
+              const recProd = await v1Api.getProduct(loadedRec.product_id);
+              if (!isCancelled()) setProduct(recProd);
+              return;
+            }
+          }
         } catch (err) {
-          if (!cancelled)
+          if (!isCancelled()) {
             setErrorMsg(
               err instanceof Error ? err.message : "Could not load saved recommendation."
             );
+          }
         }
       }
 
       if (paramUrl) {
         try {
           const resolved = await v1Api.resolveProduct(paramUrl);
-          if (!cancelled) {
+          if (!isCancelled()) {
+            if (snap.product?.product_id !== resolved.product_id) {
+              setRecommendation(null);
+            }
             setProduct(resolved);
             setUrlValue(paramUrl);
           }
         } catch (err) {
-          if (!cancelled)
+          if (!isCancelled()) {
             setErrorMsg(err instanceof Error ? err.message : "Could not resolve product URL.");
+          }
         }
         return;
       }
@@ -126,42 +151,100 @@ export default function AppHomePage() {
         try {
           const samples = await v1Api.getSampleProducts();
           const chosen = samples.find((s) => s.product_id === paramSample) ?? samples[0];
-          if (chosen && !cancelled) {
+          if (chosen && !isCancelled()) {
+            if (snap.product?.product_id !== chosen.product_id) {
+              setRecommendation(null);
+            }
             setProduct(chosen);
             setUrlValue(`https://sample.fitcheck.example/items/${chosen.product_id}`);
           }
         } catch (err) {
-          if (!cancelled)
+          if (!isCancelled()) {
             setErrorMsg(err instanceof Error ? err.message : "Failed to load sample product.");
+          }
         }
         return;
       }
 
-      // If workspace starts empty, pre-load Sample Tee A so shoppers can test immediately
-      if (!initialDraft.product) {
+      if (paramProduct) {
         try {
-          const samples = await v1Api.getSampleProducts();
-          if (samples[0] && !cancelled) {
-            setProduct(samples[0]);
-            setUrlValue(`https://sample.fitcheck.example/items/${samples[0].product_id}`);
+          const fetched = await v1Api.getProduct(paramProduct);
+          if (!isCancelled()) {
+            if (snap.product?.product_id !== fetched.product_id) {
+              setRecommendation(null);
+            }
+            setProduct(fetched);
+            if (fetched.is_sample) {
+              setUrlValue(`https://sample.fitcheck.example/items/${fetched.product_id}`);
+            }
           }
         } catch (err) {
-          if (!cancelled) setErrorMsg(err instanceof Error ? err.message : "Backend unreachable.");
+          if (!isCancelled()) {
+            setErrorMsg(err instanceof Error ? err.message : "Failed to load product.");
+          }
+        }
+        return;
+      }
+
+      if (snap.product && !snap.product.is_sample) {
+        try {
+          const refreshed = await v1Api.getProduct(snap.product.product_id);
+          if (!isCancelled()) setProduct(refreshed);
+          return;
+        } catch (err) {
+          if (err instanceof V1ApiError && err.status === 0) {
+            if (!isCancelled()) setErrorMsg(err.message);
+            return;
+          }
+          // Non-network 404/403 (e.g. expired guest session): fall back to sample product cleanly.
         }
       }
-    };
-    init();
+
+      try {
+        const samples = await v1Api.getSampleProducts();
+        const preferredId = snap.product?.is_sample ? snap.product.product_id : "sample-tee-a";
+        const chosen = samples.find((s) => s.product_id === preferredId) ?? samples[0];
+        if (chosen && !isCancelled()) {
+          setProduct(chosen);
+          if (!snap.url) {
+            setUrlValue(`https://sample.fitcheck.example/items/${chosen.product_id}`);
+          }
+        }
+      } catch (err) {
+        if (!isCancelled()) {
+          setErrorMsg(err instanceof Error ? err.message : "Backend unreachable.");
+        }
+      }
+    },
+    [searchParams]
+  );
+
+  // Bootstrap session + optional URL / sample / product query parameters
+  useEffect(() => {
+    let cancelled = false;
+    void loadWorkspace(() => cancelled);
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [loadWorkspace]);
 
   const handleProductReady = (nextProduct: ProductSummary) => {
+    if (product?.product_id !== nextProduct.product_id || product?.chart_status !== "ready") {
+      setRecommendation(null);
+    }
     setProduct(nextProduct);
     setShareUrl(null);
     setShowTryOn(false);
     setErrorMsg(null);
+  };
+
+  const handleWorkspaceError = (msg: string | null) => {
+    if (msg) {
+      retryActionRef.current = () => {
+        void loadWorkspace();
+      };
+    }
+    setErrorMsg(msg);
   };
 
   const handleChestChange = (nextVal: string) => {
@@ -180,6 +263,11 @@ export default function AppHomePage() {
     } else {
       setChest((prev) => convertMeasurementInput(prev, unit, nextUnit));
     }
+    setExtraMeasurements((prev) => ({
+      shoulder: convertMeasurementInput(prev.shoulder, unit, nextUnit),
+      sleeve: convertMeasurementInput(prev.sleeve, unit, nextUnit),
+      length: convertMeasurementInput(prev.length, unit, nextUnit),
+    }));
     setUnit(nextUnit);
   };
 
@@ -194,6 +282,16 @@ export default function AppHomePage() {
         canonicalChestCmRef.current =
           chosen.unit === "in" ? chosen.measurements.chest * 2.54 : chosen.measurements.chest;
       }
+      setExtraMeasurements({
+        shoulder:
+          typeof chosen.measurements.shoulder === "number"
+            ? String(chosen.measurements.shoulder)
+            : "",
+        sleeve:
+          typeof chosen.measurements.sleeve === "number" ? String(chosen.measurements.sleeve) : "",
+        length:
+          typeof chosen.measurements.length === "number" ? String(chosen.measurements.length) : "",
+      });
     }
   };
 
@@ -206,6 +304,15 @@ export default function AppHomePage() {
     const chestNum = Number(chest);
     const measurements: Record<string, number> =
       chest.trim() && Number.isFinite(chestNum) && chestNum > 0 ? { chest: chestNum } : {};
+    for (const dim of ["shoulder", "sleeve", "length"] as const) {
+      if (product.required_measurements.includes(dim)) {
+        const raw = extraMeasurements[dim];
+        const parsed = raw ? Number(raw) : NaN;
+        if (raw && Number.isFinite(parsed) && parsed > 0) {
+          measurements[dim] = parsed;
+        }
+      }
+    }
 
     try {
       const rec = await v1Api.recommendSize({
@@ -217,6 +324,9 @@ export default function AppHomePage() {
       });
       setRecommendation(rec);
     } catch (err) {
+      retryActionRef.current = () => {
+        void runRecommendation(prefToUse);
+      };
       setErrorMsg(err instanceof Error ? err.message : "Could not compute recommendation.");
     } finally {
       setCalculating(false);
@@ -286,9 +396,21 @@ export default function AppHomePage() {
       {errorMsg && (
         <div
           role="alert"
-          className="mb-5 rounded-[12px] border border-[var(--danger-text)]/30 bg-[var(--danger-bg)] px-4 py-3 text-[14px] font-medium text-[var(--danger-text)]"
+          className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-[var(--danger-text)]/30 bg-[var(--danger-bg)] px-4 py-3 text-[14px] font-medium text-[var(--danger-text)]"
         >
-          {errorMsg}
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => {
+              const retry = retryActionRef.current;
+              setErrorMsg(null);
+              if (retry) retry();
+              else void loadWorkspace();
+            }}
+            className="inline-flex min-h-[38px] shrink-0 cursor-pointer items-center rounded-[10px] border border-current px-3.5 text-[13px] font-bold hover:opacity-85"
+          >
+            Retry
+          </button>
         </div>
       )}
 
@@ -311,13 +433,17 @@ export default function AppHomePage() {
             onUrlChange={setUrlValue}
             product={product}
             onProductReady={handleProductReady}
-            onError={setErrorMsg}
+            onError={handleWorkspaceError}
           />
 
           <MeasurementsPanel
             product={product}
             chest={chest}
             onChestChange={handleChestChange}
+            extraMeasurements={extraMeasurements}
+            onExtraMeasurementChange={(dim, val) =>
+              setExtraMeasurements((prev) => ({ ...prev, [dim]: val }))
+            }
             unit={unit}
             onUnitSwitch={handleUnitSwitch}
             preference={preference}

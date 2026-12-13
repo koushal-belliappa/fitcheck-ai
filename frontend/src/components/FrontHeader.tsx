@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { FindSizeIcon, FitProfileIcon } from "./icons/FitCheckIcons";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
 
@@ -95,9 +96,10 @@ export function FrontHeader() {
           <ThemeToggle />
           <Link
             to="/tools"
-            className="inline-flex min-h-[44px] items-center rounded-[12px] px-3 text-[14px] font-medium text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[12px] px-3 text-[14px] font-medium text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
           >
-            Personal tools
+            <FitProfileIcon size={17} />
+            <span>Personal tools</span>
           </Link>
           <Link
             to="/signin"
@@ -107,9 +109,10 @@ export function FrontHeader() {
           </Link>
           <Link
             to="/app"
-            className="inline-flex min-h-[44px] items-center rounded-[14px] bg-[var(--forest)] px-5 text-[14px] font-semibold text-[var(--forest-ink)] hover:bg-[var(--forest-hover)]"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-[14px] bg-[var(--forest)] px-5 text-[14px] font-semibold text-[var(--forest-ink)] hover:bg-[var(--forest-hover)]"
           >
-            Find my size
+            <FindSizeIcon size={18} />
+            <span>Find my size</span>
           </Link>
         </div>
 
@@ -177,9 +180,10 @@ export function FrontHeader() {
             <Link
               to="/tools"
               onClick={() => setMenuOpen(false)}
-              className="inline-flex min-h-[48px] items-center rounded-[12px] px-3 text-[17px] font-medium text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+              className="inline-flex min-h-[48px] items-center gap-2 rounded-[12px] px-3 text-[17px] font-medium text-[var(--ink)] hover:bg-[var(--surface-alt)]"
             >
-              Personal tools
+              <FitProfileIcon size={19} />
+              <span>Personal tools</span>
             </Link>
           </nav>
 
@@ -187,9 +191,10 @@ export function FrontHeader() {
             <Link
               to="/app"
               onClick={() => setMenuOpen(false)}
-              className="inline-flex h-[52px] items-center justify-center rounded-[14px] bg-[var(--forest)] px-5 text-[15px] font-semibold text-[var(--forest-ink)]"
+              className="inline-flex h-[52px] items-center justify-center gap-2 rounded-[14px] bg-[var(--forest)] px-5 text-[15px] font-semibold text-[var(--forest-ink)]"
             >
-              Find my size
+              <FindSizeIcon size={19} />
+              <span>Find my size</span>
             </Link>
             <Link
               to="/signin"

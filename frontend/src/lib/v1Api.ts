@@ -8,7 +8,7 @@ export type UnitSystem = "cm" | "in";
 export type FitPreference = "snug" | "regular" | "relaxed";
 export type ChartKind = "body" | "garment";
 export type MeasurementBasis = "circumference" | "laid_flat";
-export type MeasurementDim = "chest" | "shoulder" | "length";
+export type MeasurementDim = "chest" | "shoulder" | "sleeve" | "length";
 export type ChartStatus = "ready" | "needs_chart" | "needs_confirmation" | "unsupported";
 export type TryOnState = "queued" | "processing" | "ready" | "failed" | "cancelled" | "expired";
 export type FeedbackOutcome = "too_small" | "just_right" | "too_large";
@@ -33,6 +33,8 @@ export interface ChartRowSpec {
   chest_max: number | null;
   shoulder_min?: number | null;
   shoulder_max?: number | null;
+  sleeve_min?: number | null;
+  sleeve_max?: number | null;
   length_min?: number | null;
   length_max?: number | null;
 }
@@ -50,12 +52,14 @@ export interface ProductSummary {
   title: string;
   brand: string;
   variant: string;
+  category?: string;
   image_url: string | null;
   chart_status: ChartStatus;
   required_measurements: MeasurementDim[];
   source_kind: "sample" | "retailer_import" | "manual" | "screenshot_ocr";
   tryon_supported: boolean;
   is_sample: boolean;
+  stock_by_size?: Record<string, boolean> | null;
   chart_preview: ChartPreview | null;
 }
 
@@ -198,6 +202,7 @@ export interface V1ApiClient {
   login(email: string, password: string): Promise<SessionResponse>;
   logout(): Promise<SessionResponse>;
   getSampleProducts(): Promise<ProductSummary[]>;
+  getProduct(productId: string): Promise<ProductSummary>;
   resolveProduct(url: string, variant?: string): Promise<ProductSummary>;
   createManualProduct(input: {
     title: string;
@@ -221,6 +226,7 @@ export interface V1ApiClient {
     idempotency_key: string;
     consent_version?: string;
     fixture_id?: "happy" | "delayed" | "expired" | "failed";
+    demo_override?: boolean;
     photo?: File | null;
   }): Promise<{ job_id: string; state: TryOnState }>;
   getTryOnJob(jobId: string): Promise<TryOnJobStatusResponse>;
@@ -558,6 +564,14 @@ class MockV1ApiClient implements V1ApiClient {
     return [this.products.get("sample-tee-a")!, this.products.get("sample-tee-b")!];
   }
 
+  async getProduct(productId: string): Promise<ProductSummary> {
+    const product = this.products.get(productId);
+    if (!product) {
+      throw new V1ApiError({ code: "PRODUCT_NOT_FOUND", message: "Product not found." }, 404);
+    }
+    return product;
+  }
+
   async resolveProduct(url: string, variant?: string): Promise<ProductSummary> {
     const trimmed = url.trim();
     if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
@@ -747,6 +761,7 @@ class MockV1ApiClient implements V1ApiClient {
     idempotency_key: string;
     consent_version?: string;
     fixture_id?: "happy" | "delayed" | "expired" | "failed";
+    demo_override?: boolean;
     photo?: File | null;
   }): Promise<{ job_id: string; state: TryOnState }> {
     const existing = this.idempotency.get(input.idempotency_key);
@@ -1046,6 +1061,15 @@ class LiveV1ApiClient implements V1ApiClient {
         res.status
       );
     } catch {
+      if (res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504) {
+        return new V1ApiError(
+          {
+            code: "BACKEND_UNAVAILABLE",
+            message: `Could not reach the FitCheck server (status ${res.status}). Check that the FastAPI backend is running and click Retry.`,
+          },
+          res.status
+        );
+      }
       return new V1ApiError(
         { code: "HTTP_ERROR", message: `Server returned status ${res.status}.` },
         res.status
@@ -1142,6 +1166,10 @@ class LiveV1ApiClient implements V1ApiClient {
     return this.request<ProductSummary[]>("/products/samples");
   }
 
+  getProduct(productId: string): Promise<ProductSummary> {
+    return this.request<ProductSummary>(`/products/${encodeURIComponent(productId)}`);
+  }
+
   resolveProduct(url: string, variant?: string): Promise<ProductSummary> {
     return this.request<ProductSummary>("/products/resolve", {
       method: "POST",
@@ -1211,12 +1239,14 @@ class LiveV1ApiClient implements V1ApiClient {
     idempotency_key: string;
     consent_version?: string;
     fixture_id?: "happy" | "delayed" | "expired" | "failed";
+    demo_override?: boolean;
     photo?: File | null;
   }): Promise<{ job_id: string; state: TryOnState }> {
     const form = new FormData();
     form.append("recommendation_id", input.recommendation_id);
     if (input.consent_version) form.append("consent_version", input.consent_version);
     if (input.fixture_id) form.append("fixture_id", input.fixture_id);
+    if (input.demo_override) form.append("demo_override", "true");
     if (input.photo) form.append("photo", input.photo);
     return this.request<{ job_id: string; state: TryOnState }>("/tryon/jobs", {
       method: "POST",

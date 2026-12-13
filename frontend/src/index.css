@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, .dark, .dark *));
 
 @font-face {
   font-family: "Barlow Condensed";
@@ -85,6 +86,7 @@
   --card-shadow: 0 18px 42px rgba(24, 33, 30, 0.08);
 }
 
+:root[data-theme="dark"],
 :root.dark {
   color-scheme: dark;
   --paper: #121615;
@@ -151,6 +153,7 @@ body {
   background-size: 40px 40px;
 }
 
+:root[data-theme="dark"] .cutting-table-grid,
 :root.dark .cutting-table-grid {
   background-color: var(--paper);
   background-image:
@@ -201,5 +204,227 @@ body {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* Dusk studio floating labels (supports focus, filled text, and browser autofill) */
+.dusk-input::placeholder {
+  color: transparent;
+}
+
+.dusk-label {
+  transform: translateY(0) scale(1);
+  transform-origin: left top;
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 180ms ease;
+}
+
+.dusk-input:focus ~ .dusk-label,
+.dusk-input:not(:placeholder-shown) ~ .dusk-label,
+.dusk-input:-webkit-autofill ~ .dusk-label,
+.dusk-label[data-floated="true"] {
+  transform: translateY(-10px) scale(0.8);
+  color: #a9e5d4;
+}
+
+/* Subtle dark glass input autofill override keeping text crisp on dusk card */
+.dusk-input:-webkit-autofill {
+  -webkit-text-fill-color: #f3f7f5;
+  -webkit-box-shadow: 0 0 0 1000px #10201c inset;
+  transition: background-color 5000s ease-in-out 0s;
+}
+
+@keyframes duskAuroraSweep {
+  0% {
+    opacity: 0.42;
+    transform: translate3d(-4%, 0, 0) scale(1);
+  }
+  50% {
+    opacity: 0.85;
+    transform: translate3d(4%, -2%, 0) scale(1.06);
+  }
+  100% {
+    opacity: 0.42;
+    transform: translate3d(-4%, 0, 0) scale(1);
+  }
+}
+
+.aurora-wave-active {
+  animation: duskAuroraSweep 700ms ease-out;
+}
+
+@keyframes fitPatternDrawSeam {
+  from {
+    stroke-dashoffset: 100;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.fit-seam-draw-on {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: fitPatternDrawSeam 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes fitLensSweep {
+  0% {
+    opacity: 0;
+    transform: translate3d(-44px, 0, 0) skewX(-18deg);
+  }
+  35% {
+    opacity: 0.78;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(260px, 0, 0) skewX(-18deg);
+  }
+}
+
+.fit-lens-sweep {
+  animation: fitLensSweep 1100ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fit-seam-draw-on {
+    stroke-dashoffset: 0 !important;
+    animation: none !important;
+  }
+  .fit-lens-sweep {
+    display: none !important;
+  }
+}
+
+/* Site-wide light <-> dark organic ink-through-fabric View Transition */
+html[data-ink-transition="active"]::view-transition-old(root),
+html[data-ink-transition="active"]::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+html[data-ink-transition="active"]::view-transition-old(root) {
+  z-index: 1;
+}
+
+html[data-ink-transition="active"]::view-transition-new(root) {
+  z-index: 9999;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 400'%3E%3Cg fill='white'%3E%3Cpath d='M200 58 C226 52,254 68,266 86 C284 74,316 84,318 112 C340 120,348 148,334 170 C354 188,352 222,330 236 C346 258,334 294,306 300 C304 328,274 344,248 332 C234 356,196 358,180 338 C154 352,120 338,116 310 C86 312,64 282,78 256 C52 242,50 202,74 186 C56 164,68 128,96 122 C96 92,128 74,154 88 C166 64,184 62,200 58 Z'/%3E%3Ccircle cx='200' cy='200' r='112'/%3E%3Cpath d='M262 66 C272 44,296 42,292 60 C288 72,272 78,262 66 Z'/%3E%3Cpath d='M336 142 C360 132,374 152,354 162 C340 168,328 154,336 142 Z'/%3E%3Cpath d='M332 268 C356 274,352 298,334 292 C320 288,320 272,332 268 Z'/%3E%3Cpath d='M242 338 C252 362,230 374,222 356 C216 342,232 330,242 338 Z'/%3E%3Cpath d='M120 326 C108 352,84 344,96 324 C104 312,124 316,120 326 Z'/%3E%3Cpath d='M62 216 C36 220,34 192,56 192 C70 192,72 212,62 216 Z'/%3E%3Cpath d='M104 96 C84 76,104 54,120 74 C128 84,114 104,104 96 Z'/%3E%3Ccircle cx='316' cy='62' r='8'/%3E%3Ccircle cx='366' cy='198' r='9'/%3E%3Ccircle cx='292' cy='336' r='8'/%3E%3Ccircle cx='66' cy='272' r='7'/%3E%3Ccircle cx='68' cy='124' r='8'/%3E%3C/g%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 400'%3E%3Cg fill='white'%3E%3Cpath d='M200 58 C226 52,254 68,266 86 C284 74,316 84,318 112 C340 120,348 148,334 170 C354 188,352 222,330 236 C346 258,334 294,306 300 C304 328,274 344,248 332 C234 356,196 358,180 338 C154 352,120 338,116 310 C86 312,64 282,78 256 C52 242,50 202,74 186 C56 164,68 128,96 122 C96 92,128 74,154 88 C166 64,184 62,200 58 Z'/%3E%3Ccircle cx='200' cy='200' r='112'/%3E%3Cpath d='M262 66 C272 44,296 42,292 60 C288 72,272 78,262 66 Z'/%3E%3Cpath d='M336 142 C360 132,374 152,354 162 C340 168,328 154,336 142 Z'/%3E%3Cpath d='M332 268 C356 274,352 298,334 292 C320 288,320 272,332 268 Z'/%3E%3Cpath d='M242 338 C252 362,230 374,222 356 C216 342,232 330,242 338 Z'/%3E%3Cpath d='M120 326 C108 352,84 344,96 324 C104 312,124 316,120 326 Z'/%3E%3Cpath d='M62 216 C36 220,34 192,56 192 C70 192,72 212,62 216 Z'/%3E%3Cpath d='M104 96 C84 76,104 54,120 74 C128 84,114 104,104 96 Z'/%3E%3Ccircle cx='316' cy='62' r='8'/%3E%3Ccircle cx='366' cy='198' r='9'/%3E%3Ccircle cx='292' cy='336' r='8'/%3E%3Ccircle cx='66' cy='272' r='7'/%3E%3Ccircle cx='68' cy='124' r='8'/%3E%3C/g%3E%3C/svg%3E");
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+/* Compatibility crossfade fallback when View Transitions are unsupported */
+html.theme-crossfade *,
+html.theme-crossfade *::before,
+html.theme-crossfade *::after {
+  transition:
+    background-color 220ms ease-out,
+    color 220ms ease-out,
+    border-color 220ms ease-out,
+    fill 220ms ease-out,
+    stroke 220ms ease-out !important;
+}
+
+/* Bias-cut diagonal copper panel sweep (Login <-> Sign up) */
+@keyframes biasSweepToLeft {
+  0% {
+    clip-path: polygon(52% 0%, 100% 0%, 100% 100%, 42% 100%);
+  }
+  42% {
+    clip-path: polygon(8% 0%, 92% 0%, 82% 100%, 0% 100%);
+  }
+  100% {
+    clip-path: polygon(0% 0%, 58% 0%, 48% 100%, 0% 100%);
+  }
+}
+
+@keyframes biasSweepToRight {
+  0% {
+    clip-path: polygon(0% 0%, 58% 0%, 48% 100%, 0% 100%);
+  }
+  42% {
+    clip-path: polygon(8% 0%, 92% 0%, 82% 100%, 0% 100%);
+  }
+  100% {
+    clip-path: polygon(52% 0%, 100% 0%, 100% 100%, 42% 100%);
+  }
+}
+
+.bias-panel-login {
+  clip-path: polygon(52% 0%, 100% 0%, 100% 100%, 42% 100%);
+}
+
+.bias-panel-register {
+  clip-path: polygon(0% 0%, 58% 0%, 48% 100%, 0% 100%);
+}
+
+.bias-sweep-left {
+  animation: biasSweepToLeft 600ms cubic-bezier(0.25, 0.9, 0.3, 1) forwards;
+}
+
+.bias-sweep-right {
+  animation: biasSweepToRight 600ms cubic-bezier(0.25, 0.9, 0.3, 1) forwards;
+}
+
+@keyframes authStaggerIn {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.auth-stagger-in {
+  animation: authStaggerIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes authGhostOutLeft {
+  0% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-28px);
+  }
+}
+
+@keyframes authGhostOutRight {
+  0% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+}
+
+.auth-ghost-out-left {
+  animation: authGhostOutLeft 220ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.auth-ghost-out-right {
+  animation: authGhostOutRight 220ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+/* Slim underlined auth inputs + autofill neutralization matching warm ivory / charcoal */
+.auth-underline-input:-webkit-autofill {
+  -webkit-text-fill-color: var(--ink);
+  box-shadow: 0 0 0 1000px var(--auth-card-bg, var(--surface)) inset;
+  transition: background-color 5000s ease-in-out 0s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bias-sweep-left,
+  .bias-sweep-right,
+  .auth-stagger-in {
+    animation: none !important;
   }
 }

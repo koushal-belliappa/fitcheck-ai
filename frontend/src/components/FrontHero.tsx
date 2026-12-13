@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { detectSceneCapabilities, getRecommendedMaxDpr } from "../lib/webgl";
+import { detectSceneCapabilities, getRecommendedMaxDpr, schedule3DActivation } from "../lib/webgl";
+import { FitBackground } from "./FitBackground";
 import { LinkDemoForm } from "./LinkDemoForm";
 import { TShirtScene2D } from "./TShirtScene2D";
 
@@ -20,9 +21,10 @@ export function FrontHero({ onTrySamples }: FrontHeroProps) {
 
   useEffect(() => {
     const cap = detectSceneCapabilities();
-    setCanRender3D(!cap.use2DFallback);
     setLowPower(getRecommendedMaxDpr() <= 1.5);
     setReducedMotion(cap.reducedMotion);
+    if (cap.use2DFallback) return;
+    return schedule3DActivation(() => setCanRender3D(true), { includeScroll: true });
   }, []);
 
   useEffect(() => {
@@ -43,9 +45,11 @@ export function FrontHero({ onTrySamples }: FrontHeroProps) {
   return (
     <section
       aria-labelledby="hero-heading"
-      className="cutting-table-grid relative border-b border-[var(--line)] pt-8 pb-10 sm:pt-12 sm:pb-14 lg:py-16"
+      className="cutting-table-grid relative overflow-hidden border-b border-[var(--line)] pt-8 pb-10 sm:pt-12 sm:pb-14 lg:py-16"
     >
-      <div className="mx-auto max-w-6xl px-4 sm:px-6">
+      <FitBackground variant="hero" scrollProgress={scrollProgress} />
+
+      <div className="relative z-10 mx-auto max-w-6xl px-4 sm:px-6">
         <div className="grid items-center gap-8 lg:grid-cols-12 lg:gap-10">
           {/* Buying decision & immediate URL form come first visually and in tab order */}
           <div className="lg:col-span-6">

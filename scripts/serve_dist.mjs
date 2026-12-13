@@ -2,6 +2,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIST_DIR = path.join(ROOT, "frontend", "dist");
@@ -18,6 +19,8 @@ const MIME_TYPES = {
   ".txt": "text/plain; charset=utf-8",
 };
 
+const COMPRESSIBLE_EXTS = new Set([".html", ".js", ".css", ".svg", ".json", ".txt"]);
+
 const server = http.createServer((req, res) => {
   const rawUrl = (req.url || "/").split("?")[0];
   if (rawUrl.startsWith("/api/")) {
@@ -26,17 +29,46 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  const safePath = path.normalize(rawUrl).replace(/^(\.\.[/\\])+/, "");
-  const routeFile = safePath === "/" ? "landing.html" : safePath === "/signin" ? "signin.html" : safePath;
-  let filePath = path.join(DIST_DIR, routeFile);
-  if ((safePath === "/" || safePath === "/signin") && !fs.existsSync(filePath)) {
-    filePath = path.join(DIST_DIR, "index.html");
+  const posixPath = path.posix.normalize(rawUrl.replace(/\\/g, "/")).replace(/^(\.\.\/)+/, "");
+  const routeFile =
+    posixPath === "/"
+      ? "landing.html"
+      : posixPath === "/signin"
+        ? "signin.html"
+        : posixPath.replace(/^\/+/, "");
+  const distRoot = path.resolve(DIST_DIR);
+  let filePath = path.resolve(distRoot, routeFile);
+  if (!filePath.startsWith(distRoot)) {
+    filePath = path.join(distRoot, "index.html");
+  } else if ((posixPath === "/" || posixPath === "/signin") && !fs.existsSync(filePath)) {
+    filePath = path.join(distRoot, "index.html");
   } else if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-    filePath = path.join(DIST_DIR, "index.html");
+    filePath = path.join(distRoot, "index.html");
   }
 
   const ext = path.extname(filePath);
-  res.writeHead(200, { "Content-Type": MIME_TYPES[ext] || "application/octet-stream" });
+  const cacheControl =
+    rawUrl.startsWith("/assets/") || rawUrl.startsWith("/fonts/")
+      ? "public, max-age=31536000, immutable"
+      : rawUrl.startsWith("/brand/") || rawUrl === "/theme-init.js"
+        ? "public, max-age=3600"
+        : "no-cache";
+  const headers = {
+    "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
+    "Cache-Control": cacheControl,
+  };
+  const acceptEncoding = String(req.headers["accept-encoding"] || "");
+  if (COMPRESSIBLE_EXTS.has(ext) && /\bgzip\b/i.test(acceptEncoding)) {
+    const raw = fs.readFileSync(filePath);
+    const gz = zlib.gzipSync(raw);
+    headers["Content-Encoding"] = "gzip";
+    headers["Vary"] = "Accept-Encoding";
+    headers["Content-Length"] = String(gz.length);
+    res.writeHead(200, headers);
+    res.end(gz);
+    return;
+  }
+  res.writeHead(200, headers);
   fs.createReadStream(filePath).pipe(res);
 });
 

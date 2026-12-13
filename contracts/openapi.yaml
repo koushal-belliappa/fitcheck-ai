@@ -659,6 +659,27 @@ paths:
                 items:
                   $ref: "#/components/schemas/ProductSummary"
 
+  /products/{id}:
+    get:
+      summary: Fetch a sample, public cached, or owner-scoped manual product
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Product summary with chart preview when ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductSummary"
+        "403":
+          description: Forbidden for another user's private product
+        "404":
+          description: Product not found
+
   /products/resolve:
     post:
       summary: Resolve a pasted product URL (returns private or sample product)
@@ -980,6 +1001,9 @@ paths:
                   type: string
                 fixture_id:
                   type: string
+                demo_override:
+                  type: boolean
+                  description: Explicit opt-in to run a sample try-on fixture when live mode is configured
                 photo:
                   type: string
                   format: binary

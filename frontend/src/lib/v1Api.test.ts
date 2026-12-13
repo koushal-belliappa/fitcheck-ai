@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import recsFixture from "../../../contracts/fixtures/recommendations.json";
 import { createV1Client, V1ApiError } from "./v1Api";
 
 describe("v1Api dual-mode client", () => {
@@ -127,5 +128,49 @@ describe("v1Api dual-mode client", () => {
       field: "url",
       status: 422,
     });
+  });
+
+  it("live mode uses same-origin relative /api/v1 paths with cookies and CSRF", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            authenticated: false,
+            user: { id: "g1", email: null, display_name: "Guest", is_guest: true },
+            csrf_token: "csrf-rel-1",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(recsFixture.happy_path), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createV1Client("live");
+    const rec = await client.recommendSize({
+      product_id: "sample-tee-a",
+      measurements: { chest: 100 },
+      unit: "cm",
+      preference: "regular",
+    });
+
+    expect(rec.best_size?.size_label).toBe("M");
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/session",
+      expect.objectContaining({ method: "GET", credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/recommendations",
+      expect.objectContaining({ method: "POST", credentials: "include" })
+    );
+    const secondHeaders = fetchMock.mock.calls[1]?.[1]?.headers as Headers;
+    expect(secondHeaders.get("X-CSRF-Token")).toBe("csrf-rel-1");
   });
 });

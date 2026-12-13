@@ -1,7 +1,7 @@
 """Download self-hosted Barlow Condensed, DM Sans, Space Grotesk, and Inter .woff2 fonts."""
 
-from pathlib import Path
 import urllib.request
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FONTS_DIR = ROOT / "frontend" / "public" / "fonts"
@@ -36,16 +36,13 @@ FONT_FILES = {
         "space-grotesk-latin-700-normal.woff2"
     ),
     "inter-400.woff2": (
-        "https://cdn.jsdelivr.net/npm/@fontsource/inter@5.2.5/files/"
-        "inter-latin-400-normal.woff2"
+        "https://cdn.jsdelivr.net/npm/@fontsource/inter@5.2.5/files/inter-latin-400-normal.woff2"
     ),
     "inter-500.woff2": (
-        "https://cdn.jsdelivr.net/npm/@fontsource/inter@5.2.5/files/"
-        "inter-latin-500-normal.woff2"
+        "https://cdn.jsdelivr.net/npm/@fontsource/inter@5.2.5/files/inter-latin-500-normal.woff2"
     ),
     "inter-600.woff2": (
-        "https://cdn.jsdelivr.net/npm/@fontsource/inter@5.2.5/files/"
-        "inter-latin-600-normal.woff2"
+        "https://cdn.jsdelivr.net/npm/@fontsource/inter@5.2.5/files/inter-latin-600-normal.woff2"
     ),
 }
 

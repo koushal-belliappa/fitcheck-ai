@@ -1,10 +1,10 @@
 """Start backend (FastAPI) and frontend (Vite) development servers together."""
 
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
