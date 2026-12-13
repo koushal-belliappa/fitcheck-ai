@@ -11,7 +11,7 @@ test.describe("Fitting Room After Dark Sign-in Screen", () => {
 
       await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
       await expect(page.getByText("Pick up where you left off.")).toBeVisible();
-      await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
+      await expect(page.getByLabel("Email or phone", { exact: true })).toBeVisible();
       await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
 
       const overflow = await page.evaluate(
@@ -90,22 +90,22 @@ test.describe("Fitting Room After Dark Sign-in Screen", () => {
     await page.goto("/signin");
 
     const testEmail = `dusk-${Date.now()}@example.com`;
-    const emailInput = page.getByLabel("Email", { exact: true });
+    const identifierInput = page.getByLabel("Email or phone", { exact: true });
     const passwordInput = page.getByLabel("Password", { exact: true });
 
-    // Incorrect credentials fail cleanly, keep email, and focus password
-    await emailInput.fill(testEmail);
+    // Incorrect credentials fail cleanly, keep identifier, and focus password
+    await identifierInput.fill(testEmail);
     await passwordInput.fill("wrongpass1");
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page.getByRole("alert")).toContainText("did not match");
-    await expect(emailInput).toHaveValue(testEmail);
+    await expect(identifierInput).toHaveValue(testEmail);
     await expect(passwordInput).toBeFocused();
 
     // Register a new account via diagonal panel sweep -> spinner/checkmark/flip -> returns cleanly to /app
     await page.getByRole("button", { name: "Create an account" }).click();
     await expect(page.getByRole("heading", { name: "Create account" })).toBeFocused();
-    await expect(emailInput).toHaveValue(testEmail);
-    await passwordInput.fill("ValidPass99!");
+    await expect(page.locator("#auth-email-register")).toHaveValue(testEmail);
+    await page.locator("#auth-password-register").fill("ValidPass99!");
     await expect(page.getByTestId("password-strength-label")).toContainText(/Strong/i);
     await page.getByRole("button", { name: "Create account & return" }).click();
     await expect(page).toHaveURL(/\/app$/);
@@ -114,7 +114,7 @@ test.describe("Fitting Room After Dark Sign-in Screen", () => {
     // Sign out and verify real login succeeds
     await page.getByRole("button", { name: "Sign out" }).click();
     await page.goto("/signin");
-    await page.getByLabel("Email", { exact: true }).fill(testEmail);
+    await page.getByLabel("Email or phone", { exact: true }).fill(testEmail);
     await page.getByLabel("Password", { exact: true }).fill("ValidPass99!");
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(/\/app$/);
@@ -161,9 +161,9 @@ test.describe("Fitting Room After Dark Sign-in Screen", () => {
         const pointerEvents = await bg.evaluate((el) => getComputedStyle(el).pointerEvents);
         expect(pointerEvents).toBe("none");
 
-        const emailInput = page.getByLabel("Email", { exact: true });
-        await emailInput.click();
-        await expect(emailInput).toBeFocused();
+        const identifierInput = page.getByLabel("Email or phone", { exact: true });
+        await identifierInput.click();
+        await expect(identifierInput).toBeFocused();
 
         const signInBtn = page.getByRole("button", { name: "Sign in" });
         await signInBtn.focus();
@@ -195,35 +195,35 @@ test.describe("Fitting Room After Dark Sign-in Screen", () => {
       const [localPart, domainPart] = email.split("@");
 
       // 1. Type partial email, switch to dark theme via ink transition, continue typing in same field
-      const loginEmail = page.getByLabel("Email", { exact: true });
-      await loginEmail.fill(`${localPart}@`);
+      const loginIdentifier = page.getByLabel("Email or phone", { exact: true });
+      await loginIdentifier.fill(`${localPart}@`);
       await page
         .getByRole("button", { name: /Switch to dark mode/ })
         .first()
         .click();
       await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
       await expect(page.locator("html")).toHaveClass(/dark/);
-      await loginEmail.press("End");
+      await loginIdentifier.press("End");
       await page.keyboard.type(domainPart);
-      await expect(loginEmail).toHaveValue(email);
+      await expect(loginIdentifier).toHaveValue(email);
 
       // 2. Switch to Sign up -> diagonal panel sweeps left, focus moves to heading, email preserved
       await page.getByRole("button", { name: "Create an account" }).click();
       await expect(page.getByRole("heading", { name: "Create account" })).toBeFocused();
-      await expect(page.getByLabel("Email", { exact: true })).toHaveValue(email);
+      await expect(page.locator("#auth-email-register")).toHaveValue(email);
 
       // Tabbing enters active registration Email directly (inactive login inputs excluded from tab order)
       await page.keyboard.press("Tab");
       await expect(page.locator("#auth-email-register")).toBeFocused();
 
-      // 3. Return to Login -> reverse sweep, focus returns to Welcome back, email still preserved
+      // 3. Return to Login -> reverse sweep, focus returns to Welcome back, identifier still preserved
       await page.getByRole("button", { name: "Back to sign in" }).click();
       await expect(page.getByRole("heading", { name: "Welcome back" })).toBeFocused();
-      await expect(page.locator("#auth-email-login")).toHaveValue(email);
+      await expect(page.locator("#auth-identifier-login")).toHaveValue(email);
 
       // 4. Register then sign out & sign in via FastAPI -> returns to active sample-tee-b workspace
       await page.getByRole("button", { name: "Create an account" }).click();
-      await page.getByLabel("Password", { exact: true }).fill("FabricInk99!");
+      await page.locator("#auth-password-register").fill("FabricInk99!");
       await page.getByRole("button", { name: "Create account & return" }).click();
       await expect(page).toHaveURL(/\/app\?sample=sample-tee-b$/);
       await expect(page.getByText(/Sample Tee B — Boxy Heavyweight Tee/)).toBeVisible();
@@ -235,7 +235,7 @@ test.describe("Fitting Room After Dark Sign-in Screen", () => {
       // Sign out and sign in back on /login
       await page.getByRole("button", { name: "Sign out" }).click();
       await page.goto("/login?next=%2Fapp%3Fsample%3Dsample-tee-b");
-      await page.getByLabel("Email", { exact: true }).fill(email);
+      await page.getByLabel("Email or phone", { exact: true }).fill(email);
       await page.getByLabel("Password", { exact: true }).fill("FabricInk99!");
       await page.getByRole("button", { name: "Sign in" }).click();
       await expect(page).toHaveURL(/\/app\?sample=sample-tee-b$/);
@@ -247,5 +247,70 @@ test.describe("Fitting Room After Dark Sign-in Screen", () => {
         .first()
         .click();
     }
+  });
+
+  test("supports phone number registration/login, forgot password OTP reset, and password change in Tools", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await page.goto("/signin");
+
+    const phoneDigits = String(Date.now()).slice(-7);
+    const formattedPhone = `+1 555 ${phoneDigits.slice(0, 3)} ${phoneDigits.slice(3)}`;
+
+    // Create phone-only account
+    await page.getByRole("button", { name: "Create an account" }).click();
+    await page.locator("#auth-phone-register").fill(formattedPhone);
+    await page.locator("#auth-password-register").fill("InitialPhone9!");
+    await page.getByRole("button", { name: "Create account & return" }).click();
+    await expect(page).toHaveURL(/\/app$/);
+
+    // Sign in with phone number cleanly after signing out
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await page.goto("/signin");
+    await page.getByLabel("Email or phone", { exact: true }).fill(formattedPhone);
+    await page.getByLabel("Password", { exact: true }).fill("InitialPhone9!");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page).toHaveURL(/\/app$/);
+
+    // Change password while signed in on /tools
+    await page.goto("/tools");
+    await expect(page.getByRole("heading", { name: /Account & Password/ })).toBeVisible();
+    await page.getByLabel("Current password").fill("InitialPhone9!");
+    await page.getByLabel("New password", { exact: true }).fill("ChangedTools9!");
+    await page.getByLabel("Confirm new password", { exact: true }).fill("ChangedTools9!");
+    await page.getByRole("button", { name: "Change password" }).click();
+    await expect(
+      page.getByText("Password updated. Other active sessions were signed out.")
+    ).toBeVisible();
+
+    // Sign out, use Forgot password? -> OTP -> Change password -> verify new login works
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await page.goto("/signin");
+    await page.getByLabel("Email or phone", { exact: true }).fill(formattedPhone);
+    await page.getByRole("button", { name: "Forgot password?" }).click();
+    await expect(page.getByRole("heading", { name: "Reset your password" })).toBeVisible();
+    await page.getByRole("button", { name: "Send reset code" }).click();
+
+    const banner = page.getByTestId("mock-reset-code-banner");
+    await expect(banner).toBeVisible();
+    const bannerText = (await banner.textContent()) || "";
+    const code = bannerText.match(/\b(\d{6})\b/)?.[1] || "";
+    expect(code).toHaveLength(6);
+
+    await page.getByLabel("Verification code, 6 digits").fill(code);
+    await page.getByRole("button", { name: "Verify" }).click();
+    await expect(page.getByRole("heading", { name: "Change your password" })).toBeVisible();
+
+    await page.getByLabel("New password", { exact: true }).fill("RecoveredPass9!");
+    await page.getByLabel("Confirm new password", { exact: true }).fill("RecoveredPass9!");
+    await page.getByRole("button", { name: "Change password" }).click();
+    await expect(
+      page.getByText("Password updated. You can now sign in with your new password.")
+    ).toBeVisible();
+
+    await page.getByLabel("Password", { exact: true }).fill("RecoveredPass9!");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page).toHaveURL(/\/app$/);
   });
 });

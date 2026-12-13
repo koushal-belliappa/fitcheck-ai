@@ -1,4 +1,4 @@
-import { Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes } from "react-router-dom";
 import AppHomePage from "./AppHomePage";
 import BrandSheetPage from "./BrandSheetPage";
 import LegalPage from "./LegalPage";
@@ -17,8 +17,8 @@ export default function LazyQueryRoutes() {
       <Route path="/terms" element={<LegalPage kind="terms" />} />
       <Route path="/privacy" element={<LegalPage kind="privacy" />} />
       <Route path="/contact" element={<LegalPage kind="contact" />} />
-      <Route path="/forgot-password" element={<LegalPage kind="forgot-password" />} />
-      <Route path="/create-account" element={<LegalPage kind="create-account" />} />
+      <Route path="/forgot-password" element={<Navigate to="/signin?mode=forgot" replace />} />
+      <Route path="/create-account" element={<Navigate to="/signin?mode=register" replace />} />
       <Route path="*" element={<NotFoundPage />} />
     </Routes>
   );

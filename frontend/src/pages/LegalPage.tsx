@@ -33,9 +33,9 @@ const COPY: Record<LegalPageKind, { title: string; subtitle: string; body: strin
   },
   "forgot-password": {
     title: "Reset Password",
-    subtitle: "Single-use password reset verification.",
+    subtitle: "Single-use 6-digit password reset verification.",
     body: [
-      "In local development or fixture mode, return to Sign in to register a fresh account or sign in with existing credentials.",
+      "Request a single-use 6-digit code via your registered email address or phone number on the Sign in page to set a new password.",
     ],
   },
   "create-account": {

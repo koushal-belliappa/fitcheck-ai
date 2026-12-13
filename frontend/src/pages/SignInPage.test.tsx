@@ -2,10 +2,26 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import App from "../App";
 import { ThemeProvider } from "../lib/theme";
-import { v1Api } from "../lib/v1Api";
+import { createV1Client, v1Api } from "../lib/v1Api";
 import SignInPage from "./SignInPage";
 
-function renderSignIn(reducedMotion = false) {
+function bindMockApiToSingleton() {
+  const mock = createV1Client("mock");
+  Object.assign(v1Api, {
+    mode: "mock",
+    onSessionChange: mock.onSessionChange.bind(mock),
+    getSession: mock.getSession.bind(mock),
+    register: mock.register.bind(mock),
+    login: mock.login.bind(mock),
+    logout: mock.logout.bind(mock),
+    requestPasswordReset: mock.requestPasswordReset.bind(mock),
+    verifyResetCode: mock.verifyResetCode.bind(mock),
+    resetPassword: mock.resetPassword.bind(mock),
+    changePassword: mock.changePassword.bind(mock),
+  });
+}
+
+function renderSignIn(reducedMotion = false, initialRoute = "/login") {
   window.matchMedia = vi.fn().mockImplementation((query: string) => ({
     matches: reducedMotion && query.includes("prefers-reduced-motion"),
     media: query,
@@ -16,14 +32,18 @@ function renderSignIn(reducedMotion = false) {
 
   return render(
     <ThemeProvider>
-      <MemoryRouter initialEntries={["/login"]}>
+      <MemoryRouter initialEntries={[initialRoute]}>
         <SignInPage />
       </MemoryRouter>
     </ThemeProvider>
   );
 }
 
-describe("SignInPage — Diagonal Bias Card & Ink Theme Transition", () => {
+describe("SignInPage — Phone/Email Login, Forgot Password Reset & Diagonal Bias Card", () => {
+  beforeEach(() => {
+    bindMockApiToSingleton();
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();
@@ -32,17 +52,17 @@ describe("SignInPage — Diagonal Bias Card & Ink Theme Transition", () => {
     delete document.documentElement.dataset.inkTransition;
   });
 
-  it("renders Welcome back, Email, Password, Sign in, Create an account, Continue as guest, and 2D studio", () => {
+  it("renders Welcome back, Email or phone, Password, Forgot password?, Sign in, Create an account, Continue as guest", () => {
     renderSignIn(true);
 
     expect(screen.getByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
     expect(screen.getByText("Pick up where you left off.")).toBeInTheDocument();
-    expect(screen.getByLabelText("Email")).toBeEnabled();
+    expect(screen.getByLabelText("Email or phone")).toBeEnabled();
     expect(screen.getByLabelText("Password")).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Forgot password?" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Create an account" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Continue as guest" })).toBeEnabled();
-    expect(screen.queryByRole("link", { name: "Forgot password?" })).not.toBeInTheDocument();
     expect(screen.getAllByTestId("tshirt-scene-2d").length).toBeGreaterThanOrEqual(1);
   });
 
@@ -63,11 +83,11 @@ describe("SignInPage — Diagonal Bias Card & Ink Theme Transition", () => {
     );
   });
 
-  it("preserves email across Create an account / Back to sign in and shifts focus to the new heading", async () => {
+  it("preserves email and phone across Create an account / Back to sign in and shifts focus to the new heading", async () => {
     renderSignIn(true);
 
-    const emailLogin = screen.getByLabelText("Email") as HTMLInputElement;
-    fireEvent.input(emailLogin, { target: { value: "alex@example.com" } });
+    const loginInput = screen.getByLabelText("Email or phone") as HTMLInputElement;
+    fireEvent.input(loginInput, { target: { value: "alex@example.com" } });
 
     fireEvent.click(screen.getByRole("button", { name: "Create an account" }));
 
@@ -76,8 +96,8 @@ describe("SignInPage — Diagonal Bias Card & Ink Theme Transition", () => {
       expect(regHeading).toHaveFocus();
     });
 
-    const emailRegister = screen.getByLabelText("Email") as HTMLInputElement;
-    expect(emailRegister.value).toBe("alex@example.com");
+    expect((screen.getByLabelText("Email") as HTMLInputElement).value).toBe("alex@example.com");
+    expect(screen.getByLabelText("Phone number")).toBeEnabled();
     expect(screen.getByTestId("diagonal-bias-panel")).toHaveClass("bias-panel-register");
 
     fireEvent.input(screen.getByLabelText("Password"), { target: { value: "StrongPass99!" } });
@@ -88,10 +108,22 @@ describe("SignInPage — Diagonal Bias Card & Ink Theme Transition", () => {
     await waitFor(() => {
       expect(loginHeading).toHaveFocus();
     });
-    expect((screen.getByLabelText("Email") as HTMLInputElement).value).toBe("alex@example.com");
+    expect((screen.getByLabelText("Email or phone") as HTMLInputElement).value).toBe(
+      "alex@example.com"
+    );
+
+    // Phone number typed in login is carried into Phone number field on Create account
+    fireEvent.input(screen.getByLabelText("Email or phone"), {
+      target: { value: "+1 555 234 5678" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create an account" }));
+    await screen.findByRole("heading", { name: "Create account" });
+    expect((screen.getByLabelText("Phone number") as HTMLInputElement).value).toBe(
+      "+1 555 234 5678"
+    );
   });
 
-  it("keeps typed email mounted across theme switch, supports View Transition & immediate reduced-motion switch", async () => {
+  it("keeps typed identifier mounted across theme switch, supports View Transition & immediate reduced-motion switch", async () => {
     renderSignIn(false);
 
     const startVtSpy = vi.fn((cb: () => void) => {
@@ -109,8 +141,8 @@ describe("SignInPage — Diagonal Bias Card & Ink Theme Transition", () => {
       finished: Promise.resolve(),
     }) as unknown as typeof document.documentElement.animate;
 
-    const emailInput = screen.getByLabelText("Email") as HTMLInputElement;
-    fireEvent.input(emailInput, { target: { value: "taylor@" } });
+    const identifierInput = screen.getByLabelText("Email or phone") as HTMLInputElement;
+    fireEvent.input(identifierInput, { target: { value: "taylor@" } });
 
     const themeBtn = screen.getByRole("button", { name: "Switch to dark mode" });
     fireEvent.click(themeBtn);
@@ -119,30 +151,86 @@ describe("SignInPage — Diagonal Bias Card & Ink Theme Transition", () => {
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(document.documentElement.classList.contains("dark")).toBe(true);
     expect(localStorage.getItem("fitcheck-theme")).toBe("dark");
-    expect(screen.getByLabelText("Email")).toBe(emailInput);
+    expect(screen.getByLabelText("Email or phone")).toBe(identifierInput);
 
     // Continue typing in the exact same mounted field
-    fireEvent.input(emailInput, { target: { value: "taylor@example.com" } });
-    expect(emailInput.value).toBe("taylor@example.com");
+    fireEvent.input(identifierInput, { target: { value: "taylor@example.com" } });
+    expect(identifierInput.value).toBe("taylor@example.com");
   });
 
-  it("validates fields inline, surfaces server error on Continue as guest failure", async () => {
+  it("validates identifier & phone-only signup, and supports full forgot password OTP -> change password flow", async () => {
     renderSignIn(true);
 
-    fireEvent.input(screen.getByLabelText("Email"), { target: { value: "invalid" } });
+    // Invalid identifier & short password error
+    fireEvent.input(screen.getByLabelText("Email or phone"), { target: { value: "invalid" } });
     fireEvent.input(screen.getByLabelText("Password"), { target: { value: "short" } });
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
 
     await waitFor(() => {
-      expect(screen.getByText("Enter a valid email address.")).toBeInTheDocument();
+      expect(screen.getByText("Enter a valid email address or phone number.")).toBeInTheDocument();
       expect(screen.getByText("Password must be at least 8 characters.")).toBeInTheDocument();
     });
 
-    vi.spyOn(v1Api, "getSession").mockRejectedValueOnce(new Error("Backend unreachable"));
+    // Register a real mock account with phone only so forgot-password reset verifies OTP cleanly
+    await v1Api.register({ phone: "+15553334444", password: "OldPassword9!" });
+    await v1Api.logout();
+
+    // Guest error surface check
+    const getSessSpy = vi
+      .spyOn(v1Api, "getSession")
+      .mockRejectedValueOnce(new Error("Backend unreachable"));
     fireEvent.click(screen.getByRole("button", { name: "Continue as guest" }));
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent("Backend unreachable");
     });
+    getSessSpy.mockRestore();
+
+    // Open Forgot password flow carrying over phone identifier
+    fireEvent.input(screen.getByLabelText("Email or phone"), {
+      target: { value: "+1 555-333-4444" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Forgot password?" }));
+
+    expect(await screen.findByRole("heading", { name: "Reset your password" })).toBeInTheDocument();
+    expect((screen.getByLabelText("Email or phone") as HTMLInputElement).value).toBe(
+      "+1 555-333-4444"
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Send reset code" }));
+
+    const previewBanner = await screen.findByTestId("mock-reset-code-banner");
+    const previewCode = previewBanner.textContent?.match(/\b(\d{6})\b/)?.[1];
+    expect(previewCode).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Verification code, 6 digits"), {
+      target: { value: previewCode! },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+
+    expect(
+      await screen.findByRole("heading", { name: "Change your password" })
+    ).toBeInTheDocument();
+
+    // Confirm mismatch guard
+    fireEvent.change(screen.getByLabelText("New password"), {
+      target: { value: "ResetSuccess99!" },
+    });
+    fireEvent.change(screen.getByLabelText("Confirm new password"), {
+      target: { value: "OtherPass99!" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByText("Passwords do not match.")).toBeInTheDocument();
+
+    // Submit matching new password -> returns cleanly to Welcome back with notice
+    fireEvent.change(screen.getByLabelText("Confirm new password"), {
+      target: { value: "ResetSuccess99!" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Change password" }));
+
+    expect(
+      await screen.findByText("Password updated. You can now sign in with your new password.")
+    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
   });
 });
 

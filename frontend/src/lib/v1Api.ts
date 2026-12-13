@@ -2,6 +2,12 @@ import intakeFixture from "../../../contracts/fixtures/intake.json";
 import recsFixture from "../../../contracts/fixtures/recommendations.json";
 import samplesFixture from "../../../contracts/fixtures/samples.json";
 import tryonFixture from "../../../contracts/fixtures/tryon.json";
+import {
+  classifyAuthIdentifier,
+  maskAuthDestination,
+  normalizeEmailInput,
+  normalizePhoneInput,
+} from "./authValidation";
 import { clientEnv, type ApiMode } from "./env";
 
 export type UnitSystem = "cm" | "in";
@@ -17,8 +23,32 @@ export type FeedbackArea = "chest" | "shoulders" | "length";
 export interface UserSummary {
   id: string;
   email: string | null;
+  phone?: string | null;
   display_name: string;
   is_guest: boolean;
+}
+
+export type AuthRegisterInput =
+  string | { email?: string | null; phone?: string | null; password: string };
+
+export interface ForgotPasswordResponse {
+  sent: boolean;
+  delivery_channel: "email" | "phone";
+  masked_destination: string;
+  code_length: number;
+  expires_in_seconds: number;
+  dev_preview_code?: string | null;
+}
+
+export interface VerifyResetCodeResponse {
+  verified: boolean;
+  reset_token: string;
+  expires_in_seconds: number;
+}
+
+export interface ResetPasswordResponse {
+  reset: boolean;
+  message: string;
 }
 
 export interface SessionResponse {
@@ -200,9 +230,18 @@ export interface V1ApiClient {
   readonly mode: ApiMode;
   onSessionChange(listener: (session: SessionResponse) => void): () => void;
   getSession(): Promise<SessionResponse>;
-  register(email: string, password: string): Promise<SessionResponse>;
-  login(email: string, password: string): Promise<SessionResponse>;
+  register(input: AuthRegisterInput, legacyPassword?: string): Promise<SessionResponse>;
+  login(identifier: string, password: string): Promise<SessionResponse>;
   logout(): Promise<SessionResponse>;
+  requestPasswordReset(identifier: string): Promise<ForgotPasswordResponse>;
+  verifyResetCode(identifier: string, code: string): Promise<VerifyResetCodeResponse>;
+  resetPassword(input: {
+    reset_token?: string;
+    identifier?: string;
+    code?: string;
+    new_password: string;
+  }): Promise<ResetPasswordResponse>;
+  changePassword(currentPassword: string, newPassword: string): Promise<SessionResponse>;
   getSampleProducts(): Promise<ProductSummary[]>;
   getProduct(productId: string): Promise<ProductSummary>;
   resolveProduct(url: string, variant?: string): Promise<ProductSummary>;
@@ -498,10 +537,28 @@ class MockV1ApiClient implements V1ApiClient {
   private user: UserSummary = {
     id: "sess-mock-guest",
     email: null,
+    phone: null,
     display_name: "Guest",
     is_guest: true,
   };
   private csrf = "mock-csrf-token";
+  private mockAccounts: Array<{
+    id: string;
+    email: string | null;
+    phone: string | null;
+    password: string;
+    display_name: string;
+  }> = [];
+  private resetChallenges = new Map<
+    string,
+    {
+      userId: string;
+      code: string;
+      resetToken: string | null;
+      expiresAt: number;
+      used: boolean;
+    }
+  >();
   private products = new Map<string, ProductSummary>(
     (samplesFixture as ProductSummary[]).map((p) => [p.product_id, p])
   );
@@ -535,10 +592,44 @@ class MockV1ApiClient implements V1ApiClient {
     return { authenticated: this.authenticated, user: this.user, csrf_token: this.csrf };
   }
 
-  async register(email: string, password: string): Promise<SessionResponse> {
-    if (!email.includes("@")) {
+  private findMockAccount(channel: "email" | "phone", normalized: string) {
+    return this.mockAccounts.find((a) =>
+      channel === "email" ? a.email === normalized : a.phone === normalized
+    );
+  }
+
+  async register(input: AuthRegisterInput, legacyPassword?: string): Promise<SessionResponse> {
+    const rawEmail = typeof input === "string" ? input : (input.email ?? "");
+    const rawPhone = typeof input === "string" ? "" : (input.phone ?? "");
+    const password = typeof input === "string" ? (legacyPassword ?? "") : input.password;
+
+    const trimmedEmail = rawEmail.trim();
+    const trimmedPhone = rawPhone.trim();
+    if (!trimmedEmail && !trimmedPhone) {
+      throw new V1ApiError(
+        {
+          code: "VALIDATION_ERROR",
+          message: "Enter an email address or phone number.",
+          field: "email",
+        },
+        422
+      );
+    }
+    const email = trimmedEmail ? normalizeEmailInput(trimmedEmail) : null;
+    if (trimmedEmail && !email) {
       throw new V1ApiError(
         { code: "INVALID_EMAIL", message: "Enter a valid email address.", field: "email" },
+        422
+      );
+    }
+    const phone = trimmedPhone ? normalizePhoneInput(trimmedPhone) : null;
+    if (trimmedPhone && !phone) {
+      throw new V1ApiError(
+        {
+          code: "INVALID_PHONE",
+          message: "Enter a valid phone number (7–15 digits, optional + country code).",
+          field: "phone",
+        },
         422
       );
     }
@@ -552,11 +643,42 @@ class MockV1ApiClient implements V1ApiClient {
         422
       );
     }
+    if (email && this.findMockAccount("email", email)) {
+      throw new V1ApiError(
+        {
+          code: "ACCOUNT_EXISTS",
+          message: "An account with this email already exists. Try signing in instead.",
+          field: "email",
+        },
+        409
+      );
+    }
+    if (phone && this.findMockAccount("phone", phone)) {
+      throw new V1ApiError(
+        {
+          code: "ACCOUNT_EXISTS",
+          message: "An account with this phone number already exists. Try signing in instead.",
+          field: "phone",
+        },
+        409
+      );
+    }
+
+    const displayName = email ? email.split("@")[0] : `Shopper ••${phone!.slice(-4)}`;
+    const account = {
+      id: `usr-mock-${this.mockAccounts.length + 1}`,
+      email,
+      phone,
+      password,
+      display_name: displayName,
+    };
+    this.mockAccounts.push(account);
     this.authenticated = true;
     this.user = {
-      id: "usr-mock-1",
-      email: email.trim().toLowerCase(),
-      display_name: email.split("@")[0],
+      id: account.id,
+      email: account.email,
+      phone: account.phone,
+      display_name: account.display_name,
       is_guest: false,
     };
     const sess = await this.getSession();
@@ -564,20 +686,55 @@ class MockV1ApiClient implements V1ApiClient {
     return sess;
   }
 
-  async login(email: string, password: string): Promise<SessionResponse> {
-    if (!email.includes("@") || password.length < 8) {
+  async login(identifier: string, password: string): Promise<SessionResponse> {
+    const parsed = classifyAuthIdentifier(identifier);
+    if (!parsed || password.length < 8) {
       throw new V1ApiError(
-        { code: "INVALID_CREDENTIALS", message: "Email or password did not match." },
+        { code: "INVALID_CREDENTIALS", message: "Email, phone number, or password did not match." },
         401
       );
     }
-    this.authenticated = true;
-    this.user = {
-      id: "usr-mock-1",
-      email: email.trim().toLowerCase(),
-      display_name: email.split("@")[0],
-      is_guest: false,
-    };
+    const existing = this.findMockAccount(parsed.channel, parsed.normalized);
+    if (existing) {
+      if (existing.password !== password) {
+        throw new V1ApiError(
+          {
+            code: "INVALID_CREDENTIALS",
+            message: "Email, phone number, or password did not match.",
+          },
+          401
+        );
+      }
+      this.authenticated = true;
+      this.user = {
+        id: existing.id,
+        email: existing.email,
+        phone: existing.phone,
+        display_name: existing.display_name,
+        is_guest: false,
+      };
+    } else {
+      const displayName =
+        parsed.channel === "email"
+          ? parsed.normalized.split("@")[0]
+          : `Shopper ••${parsed.normalized.slice(-4)}`;
+      const created = {
+        id: "usr-mock-1",
+        email: parsed.channel === "email" ? parsed.normalized : null,
+        phone: parsed.channel === "phone" ? parsed.normalized : null,
+        password,
+        display_name: displayName,
+      };
+      this.mockAccounts.push(created);
+      this.authenticated = true;
+      this.user = {
+        id: created.id,
+        email: created.email,
+        phone: created.phone,
+        display_name: created.display_name,
+        is_guest: false,
+      };
+    }
     const sess = await this.getSession();
     emitSessionChange(sess);
     return sess;
@@ -585,7 +742,197 @@ class MockV1ApiClient implements V1ApiClient {
 
   async logout(): Promise<SessionResponse> {
     this.authenticated = false;
-    this.user = { id: "sess-mock-guest", email: null, display_name: "Guest", is_guest: true };
+    this.user = {
+      id: "sess-mock-guest",
+      email: null,
+      phone: null,
+      display_name: "Guest",
+      is_guest: true,
+    };
+    const sess = await this.getSession();
+    emitSessionChange(sess);
+    return sess;
+  }
+
+  async requestPasswordReset(identifier: string): Promise<ForgotPasswordResponse> {
+    const parsed = classifyAuthIdentifier(identifier);
+    if (!parsed) {
+      throw new V1ApiError(
+        {
+          code: "INVALID_IDENTIFIER",
+          message: "Enter a valid email address or phone number.",
+          field: "identifier",
+        },
+        422
+      );
+    }
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    const masked = maskAuthDestination(parsed.channel, parsed.normalized);
+    const existing = this.findMockAccount(parsed.channel, parsed.normalized);
+    if (existing) {
+      this.resetChallenges.set(`${parsed.channel}:${parsed.normalized}`, {
+        userId: existing.id,
+        code,
+        resetToken: null,
+        expiresAt: Date.now() + 900_000,
+        used: false,
+      });
+    }
+    return {
+      sent: true,
+      delivery_channel: parsed.channel,
+      masked_destination: masked,
+      code_length: 6,
+      expires_in_seconds: 900,
+      dev_preview_code: code,
+    };
+  }
+
+  async verifyResetCode(identifier: string, code: string): Promise<VerifyResetCodeResponse> {
+    const parsed = classifyAuthIdentifier(identifier);
+    const digits = code.replace(/\D/g, "");
+    if (!parsed) {
+      throw new V1ApiError(
+        {
+          code: "INVALID_IDENTIFIER",
+          message: "Enter a valid email address or phone number.",
+          field: "identifier",
+        },
+        422
+      );
+    }
+    const key = `${parsed.channel}:${parsed.normalized}`;
+    const entry = this.resetChallenges.get(key);
+    if (!entry || entry.used || Date.now() > entry.expiresAt) {
+      throw new V1ApiError(
+        {
+          code: "OTP_EXPIRED",
+          message: "That verification code did not match or expired. Request a fresh code.",
+          field: "code",
+        },
+        410
+      );
+    }
+    if (entry.code !== digits) {
+      throw new V1ApiError(
+        {
+          code: "OTP_INVALID",
+          message: "That verification code did not match. Try again or request a fresh code.",
+          field: "code",
+        },
+        400
+      );
+    }
+    const token = `rst-mock-${Math.random().toString(36).slice(2, 12)}`;
+    entry.resetToken = token;
+    return {
+      verified: true,
+      reset_token: token,
+      expires_in_seconds: Math.max(60, Math.floor((entry.expiresAt - Date.now()) / 1000)),
+    };
+  }
+
+  async resetPassword(input: {
+    reset_token?: string;
+    identifier?: string;
+    code?: string;
+    new_password: string;
+  }): Promise<ResetPasswordResponse> {
+    if (input.new_password.length < 8) {
+      throw new V1ApiError(
+        {
+          code: "VALIDATION_ERROR",
+          message: "Password must be at least 8 characters.",
+          field: "new_password",
+        },
+        422
+      );
+    }
+    let matchedEntry:
+      | {
+          userId: string;
+          code: string;
+          resetToken: string | null;
+          expiresAt: number;
+          used: boolean;
+        }
+      | undefined;
+
+    if (input.reset_token) {
+      for (const entry of this.resetChallenges.values()) {
+        if (!entry.used && entry.resetToken === input.reset_token) {
+          matchedEntry = entry;
+          break;
+        }
+      }
+    } else if (input.identifier && input.code) {
+      const parsed = classifyAuthIdentifier(input.identifier);
+      const digits = input.code.replace(/\D/g, "");
+      if (parsed) {
+        const entry = this.resetChallenges.get(`${parsed.channel}:${parsed.normalized}`);
+        if (entry && !entry.used && entry.code === digits) {
+          matchedEntry = entry;
+        }
+      }
+    }
+
+    if (!matchedEntry || Date.now() > matchedEntry.expiresAt) {
+      throw new V1ApiError(
+        {
+          code: "RESET_TOKEN_INVALID",
+          message: "This password reset session expired or is invalid. Request a new code.",
+        },
+        400
+      );
+    }
+    const acc = this.mockAccounts.find((a) => a.id === matchedEntry!.userId);
+    if (!acc) {
+      throw new V1ApiError({ code: "AUTH_REQUIRED", message: "Account not found." }, 404);
+    }
+    acc.password = input.new_password;
+    matchedEntry.used = true;
+    return {
+      reset: true,
+      message: "Password updated. You can now sign in with your new password.",
+    };
+  }
+
+  async changePassword(currentPassword: string, newPassword: string): Promise<SessionResponse> {
+    this.requireSignedIn();
+    if (newPassword.length < 8) {
+      throw new V1ApiError(
+        {
+          code: "VALIDATION_ERROR",
+          message: "Password must be at least 8 characters.",
+          field: "new_password",
+        },
+        422
+      );
+    }
+    if (newPassword === currentPassword) {
+      throw new V1ApiError(
+        {
+          code: "SAME_PASSWORD",
+          message: "Choose a new password that differs from your current password.",
+          field: "new_password",
+        },
+        422
+      );
+    }
+    const acc = this.mockAccounts.find((a) => a.id === this.user.id);
+    if (acc && acc.password !== currentPassword) {
+      throw new V1ApiError(
+        {
+          code: "INVALID_CREDENTIALS",
+          message: "Current password did not match.",
+          field: "current_password",
+        },
+        401
+      );
+    }
+    if (acc) {
+      acc.password = newPassword;
+    }
     const sess = await this.getSession();
     emitSessionChange(sess);
     return sess;
@@ -1227,11 +1574,19 @@ class LiveV1ApiClient implements V1ApiClient {
     return this.inFlightSession;
   }
 
-  async register(email: string, password: string): Promise<SessionResponse> {
+  async register(input: AuthRegisterInput, legacyPassword?: string): Promise<SessionResponse> {
+    const payload =
+      typeof input === "string"
+        ? { email: input, phone: null, password: legacyPassword ?? "" }
+        : {
+            email: input.email?.trim() || null,
+            phone: input.phone?.trim() || null,
+            password: input.password,
+          };
     const data = await this.request<SessionResponse>("/auth/register", {
       method: "POST",
       needsCsrf: true,
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify(payload),
     });
     this.csrfToken = data.csrf_token;
     this.lastSession = data;
@@ -1240,11 +1595,11 @@ class LiveV1ApiClient implements V1ApiClient {
     return data;
   }
 
-  async login(email: string, password: string): Promise<SessionResponse> {
+  async login(identifier: string, password: string): Promise<SessionResponse> {
     const data = await this.request<SessionResponse>("/auth/login", {
       method: "POST",
       needsCsrf: true,
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ identifier, password }),
     });
     this.csrfToken = data.csrf_token;
     this.lastSession = data;
@@ -1257,6 +1612,48 @@ class LiveV1ApiClient implements V1ApiClient {
     const data = await this.request<SessionResponse>("/auth/logout", {
       method: "POST",
       needsCsrf: true,
+    });
+    this.csrfToken = data.csrf_token;
+    this.lastSession = data;
+    this.inFlightSession = null;
+    emitSessionChange(data);
+    return data;
+  }
+
+  requestPasswordReset(identifier: string): Promise<ForgotPasswordResponse> {
+    return this.request<ForgotPasswordResponse>("/auth/password/forgot", {
+      method: "POST",
+      needsCsrf: true,
+      body: JSON.stringify({ identifier }),
+    });
+  }
+
+  verifyResetCode(identifier: string, code: string): Promise<VerifyResetCodeResponse> {
+    return this.request<VerifyResetCodeResponse>("/auth/password/verify-code", {
+      method: "POST",
+      needsCsrf: true,
+      body: JSON.stringify({ identifier, code }),
+    });
+  }
+
+  resetPassword(input: {
+    reset_token?: string;
+    identifier?: string;
+    code?: string;
+    new_password: string;
+  }): Promise<ResetPasswordResponse> {
+    return this.request<ResetPasswordResponse>("/auth/password/reset", {
+      method: "POST",
+      needsCsrf: true,
+      body: JSON.stringify(input),
+    });
+  }
+
+  async changePassword(currentPassword: string, newPassword: string): Promise<SessionResponse> {
+    const data = await this.request<SessionResponse>("/auth/password/change", {
+      method: "POST",
+      needsCsrf: true,
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
     });
     this.csrfToken = data.csrf_token;
     this.lastSession = data;

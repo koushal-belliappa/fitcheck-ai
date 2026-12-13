@@ -14,6 +14,10 @@ function bindMockApiToSingleton() {
     register: mock.register.bind(mock),
     login: mock.login.bind(mock),
     logout: mock.logout.bind(mock),
+    requestPasswordReset: mock.requestPasswordReset.bind(mock),
+    verifyResetCode: mock.verifyResetCode.bind(mock),
+    resetPassword: mock.resetPassword.bind(mock),
+    changePassword: mock.changePassword.bind(mock),
     getSampleProducts: mock.getSampleProducts.bind(mock),
     getProduct: mock.getProduct.bind(mock),
     resolveProduct: mock.resolveProduct.bind(mock),
@@ -142,6 +146,28 @@ describe("PersonalToolsPage", () => {
       "href",
       "/app?sample=sample-tee-a"
     );
+
+    // Account & Password: change password while signed in
+    expect(screen.getByRole("heading", { name: /Account & Password/ })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Current password"), {
+      target: { value: "strongpassword123" },
+    });
+    fireEvent.change(screen.getByLabelText("New password"), {
+      target: { value: "UpdatedPass99!" },
+    });
+    fireEvent.change(screen.getByLabelText("Confirm new password"), {
+      target: { value: "Mismatch99!" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByText("New passwords do not match.")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Confirm new password"), {
+      target: { value: "UpdatedPass99!" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Change password" }));
+    expect(
+      await screen.findByText("Password updated. Other active sessions were signed out.")
+    ).toBeInTheDocument();
 
     // Header Sign out immediately transitions PersonalToolsPage back to guest state
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));

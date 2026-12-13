@@ -859,3 +859,218 @@ def test_ephemeral_vercel_session_hydrates_across_instances(tmp_path: Path, monk
     )
     assert created_b.status_code == 201
     assert created_b.json()["name"] == "Me"
+
+
+def test_phone_auth_and_forgot_password_reset_flow(tmp_path: Path) -> None:
+    client, app = _make_client(tmp_path)
+    csrf = str(_init_session(client)["csrf_token"])
+
+    # Invalid phone rejected cleanly
+    bad_phone = client.post(
+        "/api/v1/auth/register",
+        headers={"X-CSRF-Token": csrf},
+        json={"phone": "abc123", "password": "strongpassword123"},
+    )
+    assert bad_phone.status_code == 422
+    assert bad_phone.json()["error"]["code"] == "INVALID_PHONE"
+
+    # Phone-only registration succeeds and exposes phone on UserSummary
+    reg_phone = client.post(
+        "/api/v1/auth/register",
+        headers={"X-CSRF-Token": csrf},
+        json={"phone": "+1 (555) 234-5678", "password": "strongpassword123"},
+    )
+    assert reg_phone.status_code == 201
+    assert reg_phone.json()["authenticated"] is True
+    assert reg_phone.json()["user"]["phone"] == "+15552345678"
+    assert reg_phone.json()["user"]["email"] is None
+    fresh_csrf = reg_phone.json()["csrf_token"]
+
+    # Sign out & sign back in using formatted phone number
+    logout_res = client.post("/api/v1/auth/logout", headers={"X-CSRF-Token": fresh_csrf})
+    assert logout_res.status_code == 200
+    guest_csrf = logout_res.json()["csrf_token"]
+
+    login_phone = client.post(
+        "/api/v1/auth/login",
+        headers={"X-CSRF-Token": guest_csrf},
+        json={"identifier": "+1 555-234-5678", "password": "strongpassword123"},
+    )
+    assert login_phone.status_code == 200
+    assert login_phone.json()["user"]["phone"] == "+15552345678"
+    auth_csrf = login_phone.json()["csrf_token"]
+
+    # Forgot password for unknown user does not reveal existence
+    unknown_forgot = client.post(
+        "/api/v1/auth/password/forgot",
+        headers={"X-CSRF-Token": auth_csrf},
+        json={"identifier": "+15559990000"},
+    )
+    assert unknown_forgot.status_code == 200
+    assert unknown_forgot.json()["sent"] is True
+    assert unknown_forgot.json()["delivery_channel"] == "phone"
+
+    # Forgot password for registered phone returns mock preview code & verifies OTP reset
+    forgot_res = client.post(
+        "/api/v1/auth/password/forgot",
+        headers={"X-CSRF-Token": auth_csrf},
+        json={"identifier": "+1 555 234 5678"},
+    )
+    assert forgot_res.status_code == 200
+    preview_code = forgot_res.json()["dev_preview_code"]
+    assert isinstance(preview_code, str) and len(preview_code) == 6
+
+    wrong_verify = client.post(
+        "/api/v1/auth/password/verify-code",
+        headers={"X-CSRF-Token": auth_csrf},
+        json={
+            "identifier": "+15552345678",
+            "code": "000000" if preview_code != "000000" else "111111",
+        },
+    )
+    assert wrong_verify.status_code == 400
+    assert wrong_verify.json()["error"]["code"] == "OTP_INVALID"
+
+    verify_res = client.post(
+        "/api/v1/auth/password/verify-code",
+        headers={"X-CSRF-Token": auth_csrf},
+        json={"identifier": "+15552345678", "code": preview_code},
+    )
+    assert verify_res.status_code == 200
+    reset_token = verify_res.json()["reset_token"]
+
+    reset_res = client.post(
+        "/api/v1/auth/password/reset",
+        headers={"X-CSRF-Token": auth_csrf},
+        json={"reset_token": reset_token, "new_password": "NewPassword99!"},
+    )
+    assert reset_res.status_code == 200
+    assert reset_res.json()["reset"] is True
+
+    # Prior session invalidated by password reset
+    assert client.get("/api/v1/profiles").status_code == 401
+
+    # Replay of used reset token fails
+    replay_res = client.post(
+        "/api/v1/auth/password/reset",
+        headers={"X-CSRF-Token": str(_init_session(client)["csrf_token"])},
+        json={"reset_token": reset_token, "new_password": "AnotherPass99!"},
+    )
+    assert replay_res.status_code == 400
+
+    # Old password fails, new password succeeds, and change-password while signed in works
+    new_csrf = str(_init_session(client)["csrf_token"])
+    old_pw_login = client.post(
+        "/api/v1/auth/login",
+        headers={"X-CSRF-Token": new_csrf},
+        json={"identifier": "+15552345678", "password": "strongpassword123"},
+    )
+    assert old_pw_login.status_code == 401
+
+    good_login = client.post(
+        "/api/v1/auth/login",
+        headers={"X-CSRF-Token": new_csrf},
+        json={"identifier": "+15552345678", "password": "NewPassword99!"},
+    )
+    assert good_login.status_code == 200
+    signed_csrf = good_login.json()["csrf_token"]
+
+    bad_change = client.post(
+        "/api/v1/auth/password/change",
+        headers={"X-CSRF-Token": signed_csrf},
+        json={"current_password": "wrongcurrent", "new_password": "RotatedPass99!"},
+    )
+    assert bad_change.status_code == 401
+
+    good_change = client.post(
+        "/api/v1/auth/password/change",
+        headers={"X-CSRF-Token": signed_csrf},
+        json={"current_password": "NewPassword99!", "new_password": "RotatedPass99!"},
+    )
+    assert good_change.status_code == 200
+    assert good_change.json()["authenticated"] is True
+
+    # Sign out & verify rotated password logs in cleanly on a dual email+phone user too
+    rotated_csrf = good_change.json()["csrf_token"]
+    client2 = TestClient(app)
+    c2_csrf = str(_init_session(client2)["csrf_token"])
+    dual = client2.post(
+        "/api/v1/auth/register",
+        headers={"X-CSRF-Token": c2_csrf},
+        json={
+            "email": "dual@example.com",
+            "phone": "+447700900123",
+            "password": "DualUserPass9!",
+        },
+    )
+    assert dual.status_code == 201
+    assert dual.json()["user"]["email"] == "dual@example.com"
+    assert dual.json()["user"]["phone"] == "+447700900123"
+    assert rotated_csrf
+
+
+def test_ephemeral_vercel_phone_and_reset_across_instances(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("VERCEL_ENV", "production")
+
+    from app.core.config import Settings
+    from app.main import create_app
+
+    app_a = create_app(
+        Settings(
+            database_url=f"sqlite:///{tmp_path / 'ephem_a.db'}",
+            temp_storage_dir=str(tmp_path / "t_a"),
+            cookie_secure=False,
+        )
+    )
+    app_b = create_app(
+        Settings(
+            database_url=f"sqlite:///{tmp_path / 'ephem_b.db'}",
+            temp_storage_dir=str(tmp_path / "t_b"),
+            cookie_secure=False,
+        )
+    )
+
+    client_a = TestClient(app_a)
+    csrf_a = str(_init_session(client_a)["csrf_token"])
+    reg = client_a.post(
+        "/api/v1/auth/register",
+        headers={"X-CSRF-Token": csrf_a},
+        json={"phone": "+15557654321", "password": "strongpassword123"},
+    )
+    assert reg.status_code == 201
+    reg_csrf = reg.json()["csrf_token"]
+
+    # Session for phone-only account hydrates cleanly on container B
+    client_b = TestClient(app_b)
+    for c in client_a.cookies.jar:
+        client_b.cookies.set(c.name, c.value)
+    sess_b = client_b.get("/api/v1/session")
+    assert sess_b.status_code == 200
+    assert sess_b.json()["authenticated"] is True
+    assert sess_b.json()["user"]["phone"] == "+15557654321"
+
+    # Request reset on instance A -> verify & complete reset on instance B
+    forgot = client_a.post(
+        "/api/v1/auth/password/forgot",
+        headers={"X-CSRF-Token": reg_csrf},
+        json={"identifier": "+15557654321"},
+    )
+    assert forgot.status_code == 200
+    otp = forgot.json()["dev_preview_code"]
+    client_b.cookies.set(
+        "fitcheck_ephemeral_reset", client_a.cookies.get("fitcheck_ephemeral_reset", "")
+    )
+    verify_b = client_b.post(
+        "/api/v1/auth/password/verify-code",
+        headers={"X-CSRF-Token": reg_csrf},
+        json={"identifier": "+15557654321", "code": otp},
+    )
+    assert verify_b.status_code == 200
+    reset_b = client_b.post(
+        "/api/v1/auth/password/reset",
+        headers={"X-CSRF-Token": reg_csrf},
+        json={"reset_token": verify_b.json()["reset_token"], "new_password": "EphemeralReset9!"},
+    )
+    assert reset_b.status_code == 200
+    assert reset_b.json()["reset"] is True

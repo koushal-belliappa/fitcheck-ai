@@ -6,7 +6,8 @@ from pydantic import BaseModel, Field
 
 class UserSummary(BaseModel):
     id: str
-    email: str | None
+    email: str | None = None
+    phone: str | None = None
     display_name: str
     is_guest: bool
 
@@ -18,9 +19,61 @@ class SessionResponse(BaseModel):
     ephemeral_storage: bool = False
 
 
-class AuthCredentialsRequest(BaseModel):
-    email: str = Field(min_length=3, max_length=254)
+class AuthRegisterRequest(BaseModel):
+    email: str | None = Field(default=None, max_length=254)
+    phone: str | None = Field(default=None, max_length=32)
     password: str = Field(min_length=8, max_length=128)
+
+
+class AuthLoginRequest(BaseModel):
+    identifier: str | None = Field(default=None, min_length=3, max_length=254)
+    email: str | None = Field(default=None, max_length=254)
+    phone: str | None = Field(default=None, max_length=32)
+    password: str = Field(min_length=8, max_length=128)
+
+
+AuthCredentialsRequest = AuthLoginRequest
+
+
+class ForgotPasswordRequest(BaseModel):
+    identifier: str = Field(min_length=3, max_length=254)
+
+
+class ForgotPasswordResponse(BaseModel):
+    sent: bool = True
+    delivery_channel: Literal["email", "phone"]
+    masked_destination: str
+    code_length: int = 6
+    expires_in_seconds: int = 900
+    dev_preview_code: str | None = None
+
+
+class VerifyResetCodeRequest(BaseModel):
+    identifier: str = Field(min_length=3, max_length=254)
+    code: str = Field(min_length=6, max_length=12)
+
+
+class VerifyResetCodeResponse(BaseModel):
+    verified: bool = True
+    reset_token: str
+    expires_in_seconds: int = 900
+
+
+class ResetPasswordRequest(BaseModel):
+    reset_token: str | None = Field(default=None, min_length=8, max_length=256)
+    identifier: str | None = Field(default=None, min_length=3, max_length=254)
+    code: str | None = Field(default=None, min_length=6, max_length=12)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class ResetPasswordResponse(BaseModel):
+    reset: bool = True
+    message: str
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
 
 
 class ChartRowSchema(BaseModel):

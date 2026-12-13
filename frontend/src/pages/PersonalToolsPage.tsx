@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { Link } from "react-router-dom";
 import { AppShell } from "../components/AppShell";
 import {
+  BrassKeyIcon,
   CompareSizesIcon,
   FindSizeIcon,
   FitProfileIcon,
+  PasswordEyeIcon,
   WishlistBookmarkIcon,
 } from "../components/icons/FitCheckIcons";
 import {
@@ -19,6 +21,7 @@ import {
   type RecommendationResponse,
   type ShareSummaryResponse,
   type UnitSystem,
+  type UserSummary,
 } from "../lib/v1Api";
 import { convertMeasurementInput } from "../lib/workspaceStorage";
 
@@ -26,9 +29,19 @@ const EMPTY_BRAND_ENTRY: BrandSizeEntry = { brand: "", size_label: "" };
 
 export default function PersonalToolsPage() {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+  const [sessionUser, setSessionUser] = useState<UserSummary | null>(null);
   const [ephemeralStorage, setEphemeralStorage] = useState(false);
   const [loading, setLoading] = useState(true);
   const [savingProfile, setSavingProfile] = useState(false);
+
+  // Account password change state
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [showChangePasswords, setShowChangePasswords] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordNotice, setPasswordNotice] = useState<string | null>(null);
 
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [history, setHistory] = useState<RecommendationResponse[]>([]);
@@ -56,6 +69,7 @@ export default function PersonalToolsPage() {
   const [shares, setShares] = useState<Record<string, ShareSummaryResponse>>({});
 
   const resetPrivateState = useCallback(() => {
+    setSessionUser(null);
     setProfiles([]);
     setHistory([]);
     setWishlist([]);
@@ -63,6 +77,11 @@ export default function PersonalToolsPage() {
     setCompareDetails([]);
     setShares({});
     setEditingProfileId(null);
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmNewPassword("");
+    setPasswordError(null);
+    setPasswordNotice(null);
   }, []);
 
   const resetProfileForm = useCallback(() => {
@@ -95,6 +114,7 @@ export default function PersonalToolsPage() {
       const sess = await v1Api.getSession();
       setEphemeralStorage(Boolean(sess.ephemeral_storage));
       setAuthenticated(sess.authenticated);
+      setSessionUser(sess.authenticated ? sess.user : null);
       if (!sess.authenticated) {
         resetPrivateState();
         return;
@@ -120,6 +140,7 @@ export default function PersonalToolsPage() {
     const unsub = v1Api.onSessionChange((nextSess) => {
       setEphemeralStorage(Boolean(nextSess.ephemeral_storage));
       setAuthenticated(nextSess.authenticated);
+      setSessionUser(nextSess.authenticated ? nextSess.user : null);
       if (!nextSess.authenticated) {
         resetPrivateState();
         setStatusNotice(null);
@@ -274,6 +295,36 @@ export default function PersonalToolsPage() {
       });
     } catch (err) {
       handleApiError(err, "Could not revoke share link.");
+    }
+  };
+
+  const handleChangePassword = async (e: FormEvent) => {
+    e.preventDefault();
+    setPasswordError(null);
+    setPasswordNotice(null);
+    if (!currentPassword) {
+      setPasswordError("Enter your current password.");
+      return;
+    }
+    if (newPassword.length < 8) {
+      setPasswordError("New password must be at least 8 characters.");
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPasswordError("New passwords do not match.");
+      return;
+    }
+    setChangingPassword(true);
+    try {
+      await v1Api.changePassword(currentPassword, newPassword);
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmNewPassword("");
+      setPasswordNotice("Password updated. Other active sessions were signed out.");
+    } catch (err) {
+      setPasswordError(err instanceof Error ? err.message : "Could not change password.");
+    } finally {
+      setChangingPassword(false);
     }
   };
 
@@ -843,6 +894,137 @@ export default function PersonalToolsPage() {
                 </div>
               )}
             </div>
+          </section>
+
+          {/* Account & Password Security */}
+          <section
+            aria-labelledby="account-security-heading"
+            className="rounded-[16px] border border-[var(--line)] bg-[var(--surface)] p-5 shadow-[var(--card-shadow)]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2
+                  id="account-security-heading"
+                  className="font-display inline-flex items-center gap-2 text-[26px] font-bold"
+                >
+                  <BrassKeyIcon size={22} className="text-[var(--forest)]" />
+                  <span>Account &amp; Password</span>
+                </h2>
+                <p className="mt-1 text-[13px] text-[var(--muted)]">
+                  Signed in via{" "}
+                  {[sessionUser?.email, sessionUser?.phone].filter(Boolean).join(" · ") ||
+                    sessionUser?.display_name ||
+                    "Account"}
+                </p>
+              </div>
+              <Link
+                to="/signin?mode=forgot"
+                className="inline-flex min-h-[44px] items-center rounded-[10px] border border-[var(--line)] px-3.5 text-[13px] font-semibold text-[var(--forest)] hover:bg-[var(--mist)]"
+              >
+                Forgot current password?
+              </Link>
+            </div>
+
+            {passwordError && (
+              <p
+                role="alert"
+                className="mt-4 rounded-[12px] bg-[var(--danger-bg)] px-3.5 py-2.5 text-[13px] font-semibold text-[var(--danger-text)]"
+              >
+                {passwordError}
+              </p>
+            )}
+            {passwordNotice && (
+              <p
+                role="status"
+                className="mt-4 rounded-[12px] bg-[var(--mist)] px-3.5 py-2.5 text-[13px] font-semibold text-[var(--forest)]"
+              >
+                {passwordNotice}
+              </p>
+            )}
+
+            <form
+              onSubmit={handleChangePassword}
+              noValidate
+              className="mt-4 grid gap-3 rounded-[12px] border border-[var(--line)] bg-[var(--paper)] p-4 sm:grid-cols-3"
+            >
+              <div>
+                <label
+                  htmlFor="tools-current-password"
+                  className="block text-[13px] font-semibold text-[var(--ink)]"
+                >
+                  Current password
+                </label>
+                <div className="relative mt-1 flex items-center">
+                  <input
+                    id="tools-current-password"
+                    type={showChangePasswords ? "text" : "password"}
+                    autoComplete="current-password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    placeholder="Current password"
+                    className="h-[46px] w-full rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 pr-10 text-[14px]"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showChangePasswords ? "Hide passwords" : "Show passwords"}
+                    aria-pressed={showChangePasswords}
+                    onClick={() => setShowChangePasswords((prev) => !prev)}
+                    className="absolute right-1 inline-flex h-[40px] w-[40px] cursor-pointer items-center justify-center rounded-[8px] text-[var(--muted)] hover:text-[var(--ink)]"
+                  >
+                    <PasswordEyeIcon size={18} open={showChangePasswords} />
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="tools-new-password"
+                  className="block text-[13px] font-semibold text-[var(--ink)]"
+                >
+                  New password
+                </label>
+                <input
+                  id="tools-new-password"
+                  type={showChangePasswords ? "text" : "password"}
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="At least 8 characters"
+                  className="mt-1 h-[46px] w-full rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[14px]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="tools-confirm-new-password"
+                  className="block text-[13px] font-semibold text-[var(--ink)]"
+                >
+                  Confirm new password
+                </label>
+                <input
+                  id="tools-confirm-new-password"
+                  type={showChangePasswords ? "text" : "password"}
+                  autoComplete="new-password"
+                  value={confirmNewPassword}
+                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                  placeholder="Repeat new password"
+                  className="mt-1 h-[46px] w-full rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[14px]"
+                />
+              </div>
+
+              <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-3 pt-1">
+                <span className="text-[12px] text-[var(--muted)]">
+                  Minimum 8 characters. Updating signs out other active devices.
+                </span>
+                <button
+                  type="submit"
+                  disabled={changingPassword}
+                  className="h-[46px] cursor-pointer rounded-[10px] bg-[var(--forest)] px-5 text-[14px] font-semibold text-[var(--forest-ink)] hover:bg-[var(--forest-hover)] disabled:opacity-60"
+                >
+                  {changingPassword ? "Updating…" : "Change password"}
+                </button>
+              </div>
+            </form>
           </section>
         </div>
       )}

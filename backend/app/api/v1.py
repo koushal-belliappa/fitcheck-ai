@@ -4,10 +4,11 @@ import hmac
 import importlib.util
 import json
 import os
+import re
 import secrets
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import (
     APIRouter,
@@ -32,6 +33,7 @@ from app.domain.fit_engine.engine import (
     required_measurements_for_rows,
 )
 from app.models.v1_models import (
+    PasswordResetTokenRow,
     ProductRow,
     ProfileRow,
     RecommendationRow,
@@ -48,6 +50,7 @@ from app.providers.pose import (
     validate_and_strip_image,
     validate_pose_with_provider,
 )
+from app.providers.registry import build_provider_registry
 from app.providers.retailer import (
     fetch_permitted_retailer_product,
     sanitize_text,
@@ -55,7 +58,9 @@ from app.providers.retailer import (
 from app.providers.tryon import generate_local_style_notes
 from app.schemas.v1 import (
     AcceptedFileLimits,
-    AuthCredentialsRequest,
+    AuthLoginRequest,
+    AuthRegisterRequest,
+    ChangePasswordRequest,
     ChartDraftResponse,
     ChartPreviewSchema,
     ChartRowSchema,
@@ -63,12 +68,16 @@ from app.schemas.v1 import (
     ErrorDetailSchema,
     EvidenceItem,
     FeedbackRequest,
+    ForgotPasswordRequest,
+    ForgotPasswordResponse,
     ManualProductRequest,
     ProductSummary,
     ProfileCreateRequest,
     ProfileResponse,
     RecommendationRequest,
     RecommendationResponse,
+    ResetPasswordRequest,
+    ResetPasswordResponse,
     ResolveProductRequest,
     SessionResponse,
     ShareSummaryResponse,
@@ -79,6 +88,8 @@ from app.schemas.v1 import (
     TryOnJobCreateResponse,
     TryOnJobStatusResponse,
     UserSummary,
+    VerifyResetCodeRequest,
+    VerifyResetCodeResponse,
 )
 from app.workers.tryon_worker import _advance_demo_job, cleanup_expired_records
 
@@ -86,7 +97,9 @@ router = APIRouter(prefix="/api/v1", tags=["v1"])
 
 SESSION_COOKIE = "fitcheck_session"
 EPHEMERAL_CTX_COOKIE = "fitcheck_ephemeral_ctx"
+EPHEMERAL_RESET_COOKIE = "fitcheck_ephemeral_reset"
 CONSENT_VERSION = "2026-12-v1"
+PHONE_CLEAN_RE = re.compile(r"^\+?\d{7,15}$")
 
 # Aligned canonical demo products shared by frontend & backend:
 # Tee A (S 92-96, M 97-101, L 102-106) vs Tee B (XS 92-96, S 97-101, M 102-106)
@@ -352,21 +365,31 @@ def _hydrate_ephemeral_session(
     user_id: str | None = None
     if not is_guest:
         uid = claims.get("uid")
-        email = claims.get("email")
-        display_name = claims.get("display_name") or (
-            email.split("@", 1)[0] if isinstance(email, str) and "@" in email else "Shopper"
-        )
-        if not isinstance(uid, str) or not isinstance(email, str):
+        email = claims.get("email") if isinstance(claims.get("email"), str) else None
+        phone = claims.get("phone") if isinstance(claims.get("phone"), str) else None
+        raw_display = claims.get("display_name")
+        if isinstance(raw_display, str) and raw_display.strip():
+            display_name = raw_display.strip()
+        elif email and "@" in email:
+            display_name = email.split("@", 1)[0]
+        elif phone:
+            display_name = f"Shopper ••{phone[-4:]}"
+        else:
+            display_name = "Shopper"
+        if not isinstance(uid, str) or (email is None and phone is None):
             return None
         user = db.get(UserRow, uid)
-        if user is None:
+        if user is None and email is not None:
             user = db.scalar(select(UserRow).where(UserRow.email == email))
+        if user is None and phone is not None:
+            user = db.scalar(select(UserRow).where(UserRow.phone == phone))
         if user is None:
             user = UserRow(
                 id=uid,
                 email=email,
+                phone=phone,
                 password_hash="__ephemeral_session_only__",
-                display_name=str(display_name),
+                display_name=display_name,
             )
             db.add(user)
             db.commit()
@@ -422,6 +445,7 @@ def _set_cookie(
             "sid": session_row.id,
             "uid": user.id if user else None,
             "email": user.email if user else None,
+            "phone": user.phone if user else None,
             "display_name": user.display_name if user else None,
             "is_guest": bool(session_row.is_guest),
             "csrf": session_row.csrf_token,
@@ -515,6 +539,7 @@ def _session_payload(
                 user=UserSummary(
                     id=user.id,
                     email=user.email,
+                    phone=user.phone,
                     display_name=user.display_name,
                     is_guest=False,
                 ),
@@ -526,6 +551,7 @@ def _session_payload(
         user=UserSummary(
             id=sess.id,
             email=None,
+            phone=None,
             display_name="Guest",
             is_guest=True,
         ),
@@ -597,6 +623,191 @@ def _product_to_summary(row: ProductRow) -> ProductSummary:
     )
 
 
+# ---------------- Session & Auth Helpers ----------------
+
+
+def _normalize_email(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    cleaned = raw.strip().lower()
+    if "@" not in cleaned or any(ch.isspace() for ch in cleaned):
+        return None
+    local, domain = cleaned.split("@", 1)
+    if not local or "." not in domain:
+        return None
+    domain_parts = domain.split(".")
+    if any(not part for part in domain_parts):
+        return None
+    return cleaned
+
+
+def _normalize_phone(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    stripped = re.sub(r"[\s\-().]+", "", raw.strip())
+    if stripped.startswith("00") and len(stripped) > 4:
+        stripped = f"+{stripped[2:]}"
+    if not PHONE_CLEAN_RE.fullmatch(stripped):
+        return None
+    return stripped
+
+
+def _classify_identifier(raw: str | None) -> tuple[Literal["email", "phone"] | None, str | None]:
+    if not raw or not raw.strip():
+        return None, None
+    trimmed = raw.strip()
+    if "@" in trimmed:
+        norm_email = _normalize_email(trimmed)
+        return ("email", norm_email) if norm_email else (None, None)
+    norm_phone = _normalize_phone(trimmed)
+    return ("phone", norm_phone) if norm_phone else (None, None)
+
+
+def _mask_destination(channel: Literal["email", "phone"], normalized: str) -> str:
+    if channel == "email":
+        local, domain = normalized.split("@", 1)
+        prefix = local[:2] if len(local) >= 2 else local[:1]
+        return f"{prefix}***@{domain}"
+    tail = normalized[-4:]
+    return f"+•••{tail}" if normalized.startswith("+") else f"•••{tail}"
+
+
+def _hash_reset_secret(raw_value: str, settings: Settings) -> str:
+    return hmac.new(
+        settings.session_secret.encode("utf-8"),
+        raw_value.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _find_user_by_channel(
+    db: Session, channel: Literal["email", "phone"], normalized: str
+) -> UserRow | None:
+    if channel == "email":
+        return db.scalar(select(UserRow).where(UserRow.email == normalized))
+    return db.scalar(select(UserRow).where(UserRow.phone == normalized))
+
+
+def _set_ephemeral_reset_cookie(
+    response: Response,
+    token_row: PasswordResetTokenRow,
+    settings: Settings,
+    user: UserRow,
+    *,
+    channel: str,
+    normalized: str,
+) -> None:
+    if not _is_ephemeral_runtime(settings):
+        return
+    exp_dt = _as_utc(token_row.expires_at) or (_utcnow() + timedelta(minutes=15))
+    claims = {
+        "tid": token_row.id,
+        "uid": user.id,
+        "email": user.email,
+        "phone": user.phone,
+        "display_name": user.display_name,
+        "channel": channel,
+        "norm": normalized,
+        "masked": token_row.destination_masked,
+        "code_hash": token_row.code_hash,
+        "reset_token_hash": token_row.reset_token_hash,
+        "attempts": token_row.attempts,
+        "used": token_row.used,
+        "exp_ts": exp_dt.timestamp(),
+    }
+    response.set_cookie(
+        key=EPHEMERAL_RESET_COOKIE,
+        value=_sign_ephemeral_claims(claims, settings),
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+        path="/api/v1/auth/password",
+        max_age=900,
+    )
+
+
+def _hydrate_ephemeral_reset_row(
+    request: Request,
+    db: Session,
+    settings: Settings,
+    *,
+    channel: str | None = None,
+    normalized: str | None = None,
+    reset_token_hash: str | None = None,
+) -> PasswordResetTokenRow | None:
+    if not _is_ephemeral_runtime(settings):
+        return None
+    claims = _unsign_ephemeral_claims(request.cookies.get(EPHEMERAL_RESET_COOKIE), settings)
+    if not claims or claims.get("used"):
+        return None
+    exp_ts = claims.get("exp_ts")
+    if not isinstance(exp_ts, (int, float)) or exp_ts <= _utcnow().timestamp():
+        return None
+    if channel and normalized:
+        if claims.get("channel") != channel or claims.get("norm") != normalized:
+            return None
+    elif reset_token_hash:
+        tok_hash = claims.get("reset_token_hash")
+        if not isinstance(tok_hash, str) or not hmac.compare_digest(tok_hash, reset_token_hash):
+            return None
+    else:
+        return None
+
+    uid = claims.get("uid")
+    tid = claims.get("tid")
+    code_hash = claims.get("code_hash")
+    if not isinstance(uid, str) or not isinstance(tid, str) or not isinstance(code_hash, str):
+        return None
+
+    user = db.get(UserRow, uid)
+    if user is None:
+        email = claims.get("email") if isinstance(claims.get("email"), str) else None
+        phone = claims.get("phone") if isinstance(claims.get("phone"), str) else None
+        if email is None and phone is None:
+            return None
+        display = claims.get("display_name")
+        user = UserRow(
+            id=uid,
+            email=email,
+            phone=phone,
+            password_hash="__ephemeral_session_only__",
+            display_name=str(display or "Shopper"),
+        )
+        db.add(user)
+        db.commit()
+
+    existing_tok = db.get(PasswordResetTokenRow, tid)
+    if existing_tok is not None:
+        return existing_tok
+
+    tok = PasswordResetTokenRow(
+        id=tid,
+        user_id=user.id,
+        delivery_channel=str(claims.get("channel") or "email"),
+        destination_masked=str(claims.get("masked") or ""),
+        code_hash=code_hash,
+        reset_token_hash=(
+            claims.get("reset_token_hash")
+            if isinstance(claims.get("reset_token_hash"), str)
+            else None
+        ),
+        attempts=int(claims.get("attempts") or 0),
+        used=bool(claims.get("used", False)),
+        expires_at=datetime.fromtimestamp(float(exp_ts), tz=UTC),
+    )
+    db.add(tok)
+    db.commit()
+    db.refresh(tok)
+    return tok
+
+
+def _clear_rate_limits_for_user(request: Request, user: UserRow) -> None:
+    rate_map: dict[str, list[float]] = getattr(request.app.state, "login_failures", {})
+    for key in (user.email, user.phone):
+        if key:
+            rate_map.pop(key, None)
+
+
 # ---------------- Session & Auth ----------------
 
 
@@ -612,34 +823,67 @@ def get_session(
 
 @router.post("/auth/register", response_model=SessionResponse, status_code=201)
 def register_account(
-    body: AuthCredentialsRequest,
+    body: AuthRegisterRequest,
     request: Request,
     response: Response,
     db: Session = Depends(_get_db),
     sess: SessionRow = Depends(_require_csrf),
 ) -> SessionResponse:
-    email = body.email.strip().lower()
-    if "@" not in email or "." not in email.split("@", 1)[-1]:
+    raw_email = body.email.strip() if body.email else ""
+    raw_phone = body.phone.strip() if body.phone else ""
+    if not raw_email and not raw_phone:
         raise AppError(
-            code="INVALID_EMAIL",
-            message="Enter a valid email address.",
+            code="VALIDATION_ERROR",
+            message="Enter an email address or phone number.",
             field="email",
             status_code=422,
         )
-    existing = db.scalar(select(UserRow).where(UserRow.email == email))
-    if existing is not None:
-        raise AppError(
-            code="ACCOUNT_EXISTS",
-            message="An account with this email already exists. Try signing in instead.",
-            field="email",
-            status_code=409,
-        )
 
+    email: str | None = None
+    if raw_email:
+        email = _normalize_email(raw_email)
+        if email is None:
+            raise AppError(
+                code="INVALID_EMAIL",
+                message="Enter a valid email address.",
+                field="email",
+                status_code=422,
+            )
+        if db.scalar(select(UserRow).where(UserRow.email == email)) is not None:
+            raise AppError(
+                code="ACCOUNT_EXISTS",
+                message="An account with this email already exists. Try signing in instead.",
+                field="email",
+                status_code=409,
+            )
+
+    phone: str | None = None
+    if raw_phone:
+        phone = _normalize_phone(raw_phone)
+        if phone is None:
+            raise AppError(
+                code="INVALID_PHONE",
+                message="Enter a valid phone number (7–15 digits, optional + country code).",
+                field="phone",
+                status_code=422,
+            )
+        if db.scalar(select(UserRow).where(UserRow.phone == phone)) is not None:
+            raise AppError(
+                code="ACCOUNT_EXISTS",
+                message="An account with this phone number already exists. Try signing in instead.",
+                field="phone",
+                status_code=409,
+            )
+
+    display_name = (
+        email.split("@", 1)[0] if email else f"Shopper ••{phone[-4:]}" if phone else "Shopper"
+    )
     user = UserRow(
         id=f"usr-{secrets.token_hex(10)}",
         email=email,
+        phone=phone,
         password_hash=_hash_password(body.password),
-        display_name=email.split("@", 1)[0],
+        display_name=display_name,
     )
     db.add(user)
     db.commit()
@@ -658,16 +902,26 @@ def register_account(
 
 @router.post("/auth/login", response_model=SessionResponse)
 def login_account(
-    body: AuthCredentialsRequest,
+    body: AuthLoginRequest,
     request: Request,
     response: Response,
     db: Session = Depends(_get_db),
     sess: SessionRow = Depends(_require_csrf),
 ) -> SessionResponse:
-    email = body.email.strip().lower()
+    raw_identifier = (body.identifier or body.email or body.phone or "").strip()
+    if len(raw_identifier) < 3:
+        raise AppError(
+            code="VALIDATION_ERROR",
+            message="Enter your email address or phone number.",
+            field="identifier",
+            status_code=422,
+        )
+
+    channel, normalized = _classify_identifier(raw_identifier)
+    rate_key = normalized or raw_identifier.lower()
     rate_map: dict[str, list[float]] = request.app.state.login_failures
     now_ts = _utcnow().timestamp()
-    recent_failures = [t for t in rate_map.get(email, []) if now_ts - t < 300]
+    recent_failures = [t for t in rate_map.get(rate_key, []) if now_ts - t < 300]
     if len(recent_failures) >= 5:
         raise AppError(
             code="RATE_LIMITED",
@@ -676,18 +930,26 @@ def login_account(
             status_code=429,
         )
 
-    user = db.scalar(select(UserRow).where(UserRow.email == email))
-    if user is None or not _verify_password(body.password, user.password_hash):
+    user = (
+        _find_user_by_channel(db, channel, normalized)
+        if channel is not None and normalized is not None
+        else None
+    )
+    if (
+        user is None
+        or user.password_hash == "__ephemeral_session_only__"
+        or not _verify_password(body.password, user.password_hash)
+    ):
         recent_failures.append(now_ts)
-        rate_map[email] = recent_failures
+        rate_map[rate_key] = recent_failures
         raise AppError(
             code="INVALID_CREDENTIALS",
-            message="Email or password did not match.",
+            message="Email, phone number, or password did not match.",
             field=None,
             status_code=401,
         )
 
-    rate_map.pop(email, None)
+    rate_map.pop(rate_key, None)
     if sess.is_guest:
         _migrate_guest_workspace(db, sess.id, user.id)
 
@@ -713,6 +975,357 @@ def logout_account(
     fresh_guest = _create_session_row(db, settings, user_id=None, is_guest=True)
     _set_cookie(response, fresh_guest.id, settings, is_guest=True, session_row=fresh_guest)
     return _session_payload(fresh_guest, db, settings)
+
+
+@router.post("/auth/password/forgot", response_model=ForgotPasswordResponse)
+def forgot_password(
+    body: ForgotPasswordRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(_get_db),
+    sess: SessionRow = Depends(_require_csrf),  # noqa: ARG001 - enforces active session & CSRF
+) -> ForgotPasswordResponse:
+    channel, normalized = _classify_identifier(body.identifier)
+    if channel is None or normalized is None:
+        raise AppError(
+            code="INVALID_IDENTIFIER",
+            message="Enter a valid email address or phone number.",
+            field="identifier",
+            status_code=422,
+        )
+
+    settings = _get_settings(request)
+    reset_rate_map: dict[str, list[float]] = getattr(request.app.state, "reset_requests", {})
+    now = _utcnow()
+    now_ts = now.timestamp()
+    recent_req = [t for t in reset_rate_map.get(normalized, []) if now_ts - t < 300]
+    if len(recent_req) >= 5:
+        raise AppError(
+            code="RATE_LIMITED",
+            message="Too many verification code requests. Wait 5 minutes before trying again.",
+            field=None,
+            status_code=429,
+        )
+    recent_req.append(now_ts)
+    reset_rate_map[normalized] = recent_req
+
+    masked = _mask_destination(channel, normalized)
+    raw_code = f"{secrets.randbelow(1_000_000):06d}"
+    user = _find_user_by_channel(db, channel, normalized)
+    if user is not None:
+        prior_rows = db.scalars(
+            select(PasswordResetTokenRow).where(
+                PasswordResetTokenRow.user_id == user.id,
+                PasswordResetTokenRow.used.is_(False),
+            )
+        ).all()
+        for row in prior_rows:
+            row.used = True
+
+        token_row = PasswordResetTokenRow(
+            id=f"rstotp-{secrets.token_hex(8)}",
+            user_id=user.id,
+            delivery_channel=channel,
+            destination_masked=masked,
+            code_hash=_hash_reset_secret(raw_code, settings),
+            reset_token_hash=None,
+            attempts=0,
+            used=False,
+            expires_at=now + timedelta(minutes=15),
+        )
+        db.add(token_row)
+        db.commit()
+        db.refresh(token_row)
+
+        providers = build_provider_registry(settings)
+        providers.mailer.send(
+            normalized,
+            "FitCheck AI password reset code",
+            f"Your FitCheck AI 6-digit password reset code is {raw_code}. Expires in 15 minutes.",
+        )
+        _set_ephemeral_reset_cookie(
+            response, token_row, settings, user, channel=channel, normalized=normalized
+        )
+
+    log_safe_event("password_reset_requested", route="/api/v1/auth/password/forgot", outcome="sent")
+    return ForgotPasswordResponse(
+        sent=True,
+        delivery_channel=channel,
+        masked_destination=masked,
+        code_length=6,
+        expires_in_seconds=900,
+        dev_preview_code=raw_code if settings.mailer_provider == "mock" else None,
+    )
+
+
+@router.post("/auth/password/verify-code", response_model=VerifyResetCodeResponse)
+def verify_reset_code(
+    body: VerifyResetCodeRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(_get_db),
+    sess: SessionRow = Depends(_require_csrf),  # noqa: ARG001 - enforces active session & CSRF
+) -> VerifyResetCodeResponse:
+    channel, normalized = _classify_identifier(body.identifier)
+    digits = re.sub(r"\D", "", body.code)
+    if channel is None or normalized is None:
+        raise AppError(
+            code="INVALID_IDENTIFIER",
+            message="Enter a valid email address or phone number.",
+            field="identifier",
+            status_code=422,
+        )
+    if len(digits) != 6:
+        raise AppError(
+            code="OTP_INVALID",
+            message="Enter the 6-digit verification code.",
+            field="code",
+            status_code=400,
+        )
+
+    settings = _get_settings(request)
+    user = _find_user_by_channel(db, channel, normalized)
+    token_row: PasswordResetTokenRow | None = None
+    if user is not None:
+        token_row = db.scalar(
+            select(PasswordResetTokenRow)
+            .where(
+                PasswordResetTokenRow.user_id == user.id,
+                PasswordResetTokenRow.used.is_(False),
+            )
+            .order_by(PasswordResetTokenRow.created_at.desc())
+        )
+    if token_row is None:
+        token_row = _hydrate_ephemeral_reset_row(
+            request, db, settings, channel=channel, normalized=normalized
+        )
+        if token_row is not None and user is None:
+            user = db.get(UserRow, token_row.user_id)
+
+    if token_row is None or user is None:
+        raise AppError(
+            code="OTP_INVALID",
+            message="That verification code did not match or expired. Request a fresh code.",
+            field="code",
+            status_code=400,
+        )
+
+    exp = _as_utc(token_row.expires_at)
+    if exp is None or exp <= _utcnow():
+        token_row.used = True
+        db.commit()
+        raise AppError(
+            code="OTP_EXPIRED",
+            message="This verification code has expired. Request a new code.",
+            field="code",
+            status_code=410,
+        )
+
+    if token_row.attempts >= 5:
+        token_row.used = True
+        db.commit()
+        raise AppError(
+            code="OTP_EXPIRED",
+            message="Too many incorrect code attempts. Request a fresh verification code.",
+            field="code",
+            status_code=429,
+        )
+
+    expected_hash = _hash_reset_secret(digits, settings)
+    if not hmac.compare_digest(expected_hash, token_row.code_hash):
+        token_row.attempts += 1
+        if token_row.attempts >= 5:
+            token_row.used = True
+        db.commit()
+        if user is not None:
+            _set_ephemeral_reset_cookie(
+                response, token_row, settings, user, channel=channel, normalized=normalized
+            )
+        raise AppError(
+            code="OTP_INVALID",
+            message="That verification code did not match. Try again or request a fresh code.",
+            field="code",
+            status_code=400,
+        )
+
+    raw_reset_token = f"rst-{secrets.token_urlsafe(24)}"
+    token_row.reset_token_hash = _hash_reset_secret(raw_reset_token, settings)
+    db.commit()
+    _set_ephemeral_reset_cookie(
+        response, token_row, settings, user, channel=channel, normalized=normalized
+    )
+    remaining_secs = max(60, int((exp - _utcnow()).total_seconds()))
+    return VerifyResetCodeResponse(
+        verified=True, reset_token=raw_reset_token, expires_in_seconds=remaining_secs
+    )
+
+
+@router.post("/auth/password/reset", response_model=ResetPasswordResponse)
+def reset_password(
+    body: ResetPasswordRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(_get_db),
+    sess: SessionRow = Depends(_require_csrf),  # noqa: ARG001 - enforces active session & CSRF
+) -> ResetPasswordResponse:
+    settings = _get_settings(request)
+    now = _utcnow()
+    token_row: PasswordResetTokenRow | None = None
+    user: UserRow | None = None
+
+    if body.reset_token:
+        tok_hash = _hash_reset_secret(body.reset_token.strip(), settings)
+        token_row = db.scalar(
+            select(PasswordResetTokenRow).where(
+                PasswordResetTokenRow.reset_token_hash == tok_hash,
+                PasswordResetTokenRow.used.is_(False),
+            )
+        )
+        if token_row is None:
+            token_row = _hydrate_ephemeral_reset_row(
+                request, db, settings, reset_token_hash=tok_hash
+            )
+        if token_row is not None:
+            user = db.get(UserRow, token_row.user_id)
+    elif body.identifier and body.code:
+        channel, normalized = _classify_identifier(body.identifier)
+        digits = re.sub(r"\D", "", body.code)
+        if channel and normalized and len(digits) == 6:
+            user = _find_user_by_channel(db, channel, normalized)
+            if user is not None:
+                token_row = db.scalar(
+                    select(PasswordResetTokenRow)
+                    .where(
+                        PasswordResetTokenRow.user_id == user.id,
+                        PasswordResetTokenRow.used.is_(False),
+                    )
+                    .order_by(PasswordResetTokenRow.created_at.desc())
+                )
+            if token_row is None:
+                token_row = _hydrate_ephemeral_reset_row(
+                    request, db, settings, channel=channel, normalized=normalized
+                )
+                if token_row is not None and user is None:
+                    user = db.get(UserRow, token_row.user_id)
+            if token_row is not None:
+                exp_check = _as_utc(token_row.expires_at)
+                if exp_check is None or exp_check <= now:
+                    token_row.used = True
+                    db.commit()
+                    raise AppError(
+                        code="OTP_EXPIRED",
+                        message="This verification code has expired. Request a new code.",
+                        field="code",
+                        status_code=410,
+                    )
+                if not hmac.compare_digest(
+                    _hash_reset_secret(digits, settings), token_row.code_hash
+                ):
+                    token_row.attempts += 1
+                    if token_row.attempts >= 5:
+                        token_row.used = True
+                    db.commit()
+                    raise AppError(
+                        code="OTP_INVALID",
+                        message="That verification code did not match.",
+                        field="code",
+                        status_code=400,
+                    )
+    else:
+        raise AppError(
+            code="VALIDATION_ERROR",
+            message="Provide a verified reset token or your identifier with the 6-digit code.",
+            status_code=422,
+        )
+
+    if token_row is None or user is None:
+        raise AppError(
+            code="RESET_TOKEN_INVALID",
+            message="This password reset link or code is invalid or expired. Request a new code.",
+            status_code=400,
+        )
+
+    exp = _as_utc(token_row.expires_at)
+    if exp is None or exp <= now:
+        token_row.used = True
+        db.commit()
+        raise AppError(
+            code="OTP_EXPIRED",
+            message="Your password reset session expired. Request a fresh code.",
+            status_code=410,
+        )
+
+    user.password_hash = _hash_password(body.new_password)
+    token_row.used = True
+
+    active_sessions = db.scalars(select(SessionRow).where(SessionRow.user_id == user.id)).all()
+    for active in active_sessions:
+        db.delete(active)
+    db.commit()
+
+    _clear_rate_limits_for_user(request, user)
+    if _is_ephemeral_runtime(settings):
+        response.delete_cookie(key=EPHEMERAL_RESET_COOKIE, path="/api/v1/auth/password")
+    log_safe_event("password_reset", route="/api/v1/auth/password/reset", outcome="updated")
+    return ResetPasswordResponse(
+        reset=True,
+        message="Password updated. You can now sign in with your new password.",
+    )
+
+
+@router.post("/auth/password/change", response_model=SessionResponse)
+def change_password(
+    body: ChangePasswordRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(_get_db),
+    sess: SessionRow = Depends(_require_csrf),
+) -> SessionResponse:
+    user = _require_auth(sess, db)
+    settings = _get_settings(request)
+
+    if body.new_password == body.current_password:
+        raise AppError(
+            code="SAME_PASSWORD",
+            message="Choose a new password that differs from your current password.",
+            field="new_password",
+            status_code=422,
+        )
+
+    if user.password_hash == "__ephemeral_session_only__":
+        raise AppError(
+            code="EPHEMERAL_REAUTH_REQUIRED",
+            message=(
+                "Could not verify your current password on this temporary serverless instance. "
+                "Use 'Forgot password?' on the sign-in page to set a new password."
+            ),
+            field="current_password",
+            status_code=409,
+        )
+
+    if not _verify_password(body.current_password, user.password_hash):
+        raise AppError(
+            code="INVALID_CREDENTIALS",
+            message="Current password did not match.",
+            field="current_password",
+            status_code=401,
+        )
+
+    user.password_hash = _hash_password(body.new_password)
+    other_sessions = db.scalars(
+        select(SessionRow).where(SessionRow.user_id == user.id, SessionRow.id != sess.id)
+    ).all()
+    for other in other_sessions:
+        db.delete(other)
+
+    new_sess = _create_session_row(db, settings, user_id=user.id, is_guest=False)
+    db.delete(sess)
+    db.commit()
+
+    _clear_rate_limits_for_user(request, user)
+    _set_cookie(response, new_sess.id, settings, is_guest=False, session_row=new_sess, user=user)
+    log_safe_event("password_changed", route="/api/v1/auth/password/change", outcome="updated")
+    return _session_payload(new_sess, db, settings)
 
 
 # ---------------- Products & Charts ----------------
@@ -1848,7 +2461,12 @@ def export_account_data(
     shares = db.scalars(select(ShareLinkRow).where(ShareLinkRow.owner_user_id == user.id)).all()
     return {
         "exported_at": _utcnow().isoformat(),
-        "user": {"id": user.id, "email": user.email, "display_name": user.display_name},
+        "user": {
+            "id": user.id,
+            "email": user.email,
+            "phone": user.phone,
+            "display_name": user.display_name,
+        },
         "profiles": [
             {
                 "id": p.id,
@@ -1889,6 +2507,12 @@ def delete_account(
         if job.result_path:
             Path(job.result_path).unlink(missing_ok=True)
         db.delete(job)
+
+    reset_rows = db.scalars(
+        select(PasswordResetTokenRow).where(PasswordResetTokenRow.user_id == user.id)
+    ).all()
+    for reset_row in reset_rows:
+        db.delete(reset_row)
 
     db.delete(user)
     db.commit()

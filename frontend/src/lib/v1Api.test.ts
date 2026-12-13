@@ -193,4 +193,42 @@ describe("v1Api dual-mode client", () => {
     expect(s1.csrf_token).toBe("csrf-shared-1");
     expect(s2.csrf_token).toBe("csrf-shared-1");
   });
+
+  it("mock mode supports phone signup/login, forgot password OTP reset, and signed-in password change", async () => {
+    const client = createV1Client("mock");
+    const reg = await client.register({
+      phone: "+1 (555) 234-5678",
+      password: "InitialPassword9!",
+    });
+    expect(reg.authenticated).toBe(true);
+    expect(reg.user.phone).toBe("+15552345678");
+
+    await client.logout();
+    const loggedIn = await client.login("+1 555-234-5678", "InitialPassword9!");
+    expect(loggedIn.authenticated).toBe(true);
+
+    const changed = await client.changePassword("InitialPassword9!", "UpdatedPass99!");
+    expect(changed.authenticated).toBe(true);
+    await client.logout();
+
+    await expect(client.login("+15552345678", "InitialPassword9!")).rejects.toMatchObject({
+      code: "INVALID_CREDENTIALS",
+    });
+
+    const forgot = await client.requestPasswordReset("+15552345678");
+    expect(forgot.delivery_channel).toBe("phone");
+    expect(forgot.dev_preview_code).toMatch(/^\d{6}$/);
+
+    const verified = await client.verifyResetCode("+15552345678", forgot.dev_preview_code!);
+    expect(verified.verified).toBe(true);
+
+    const reset = await client.resetPassword({
+      reset_token: verified.reset_token,
+      new_password: "ForgotReset99!",
+    });
+    expect(reset.reset).toBe(true);
+
+    const afterReset = await client.login("+15552345678", "ForgotReset99!");
+    expect(afterReset.authenticated).toBe(true);
+  });
 });

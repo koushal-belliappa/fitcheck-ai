@@ -48,6 +48,8 @@ components:
           type: string
         email:
           type: [string, "null"]
+        phone:
+          type: [string, "null"]
         display_name:
           type: string
         is_guest:
@@ -69,13 +71,125 @@ components:
 
     AuthCredentialsRequest:
       type: object
-      required: [email, password]
+      required: [password]
+      description: Accepts identifier (email or phone), or explicit email / phone fields.
       properties:
+        identifier:
+          type: [string, "null"]
+          maxLength: 254
         email:
-          type: string
+          type: [string, "null"]
           format: email
           maxLength: 254
+        phone:
+          type: [string, "null"]
+          maxLength: 32
         password:
+          type: string
+          minLength: 8
+          maxLength: 128
+
+    AuthRegisterRequest:
+      type: object
+      required: [password]
+      description: Provide email, phone, or both along with a password of at least 8 characters.
+      properties:
+        email:
+          type: [string, "null"]
+          format: email
+          maxLength: 254
+        phone:
+          type: [string, "null"]
+          maxLength: 32
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+
+    ForgotPasswordRequest:
+      type: object
+      required: [identifier]
+      properties:
+        identifier:
+          type: string
+          minLength: 3
+          maxLength: 254
+
+    ForgotPasswordResponse:
+      type: object
+      required: [sent, delivery_channel, masked_destination, code_length, expires_in_seconds]
+      properties:
+        sent:
+          type: boolean
+        delivery_channel:
+          type: string
+          enum: [email, phone]
+        masked_destination:
+          type: string
+        code_length:
+          type: integer
+        expires_in_seconds:
+          type: integer
+        dev_preview_code:
+          type: [string, "null"]
+
+    VerifyResetCodeRequest:
+      type: object
+      required: [identifier, code]
+      properties:
+        identifier:
+          type: string
+          minLength: 3
+          maxLength: 254
+        code:
+          type: string
+          minLength: 6
+          maxLength: 12
+
+    VerifyResetCodeResponse:
+      type: object
+      required: [verified, reset_token, expires_in_seconds]
+      properties:
+        verified:
+          type: boolean
+        reset_token:
+          type: string
+        expires_in_seconds:
+          type: integer
+
+    ResetPasswordRequest:
+      type: object
+      required: [new_password]
+      properties:
+        reset_token:
+          type: [string, "null"]
+        identifier:
+          type: [string, "null"]
+        code:
+          type: [string, "null"]
+        new_password:
+          type: string
+          minLength: 8
+          maxLength: 128
+
+    ResetPasswordResponse:
+      type: object
+      required: [reset, message]
+      properties:
+        reset:
+          type: boolean
+        message:
+          type: string
+
+    ChangePasswordRequest:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password:
+          type: string
+          minLength: 1
+          maxLength: 128
+        new_password:
           type: string
           minLength: 8
           maxLength: 128
@@ -588,7 +702,7 @@ paths:
 
   /auth/register:
     post:
-      summary: Create account and upgrade guest-owned private data
+      summary: Create account with email, phone number, or both and upgrade guest-owned private data
       security:
         - CsrfHeader: []
       requestBody:
@@ -596,7 +710,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/AuthCredentialsRequest"
+              $ref: "#/components/schemas/AuthRegisterRequest"
       responses:
         "201":
           description: Account created
@@ -613,7 +727,7 @@ paths:
 
   /auth/login:
     post:
-      summary: Sign in and migrate guest-owned session workspace items
+      summary: Sign in with email or phone number and migrate guest-owned session workspace items
       security:
         - CsrfHeader: []
       requestBody:
@@ -644,6 +758,82 @@ paths:
       responses:
         "200":
           description: Session ended
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionResponse"
+
+  /auth/password/forgot:
+    post:
+      summary: Request a single-use 6-digit password reset code via email or phone
+      security:
+        - CsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ForgotPasswordRequest"
+      responses:
+        "200":
+          description: Generic password reset dispatch acknowledgement
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ForgotPasswordResponse"
+
+  /auth/password/verify-code:
+    post:
+      summary: Verify a 6-digit password reset code and issue a single-use reset token
+      security:
+        - CsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VerifyResetCodeRequest"
+      responses:
+        "200":
+          description: Code verified
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VerifyResetCodeResponse"
+
+  /auth/password/reset:
+    post:
+      summary: Reset password using a verified reset token or OTP code and revoke prior sessions
+      security:
+        - CsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetPasswordRequest"
+      responses:
+        "200":
+          description: Password updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResetPasswordResponse"
+
+  /auth/password/change:
+    post:
+      summary: Change password for the currently signed-in account and rotate session cookies
+      security:
+        - CsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordRequest"
+      responses:
+        "200":
+          description: Password changed and session rotated
           content:
             application/json:
               schema:

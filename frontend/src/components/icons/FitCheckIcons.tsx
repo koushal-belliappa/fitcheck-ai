@@ -295,3 +295,25 @@ export function BrassKeyIcon({ size = 20, className = "" }: IconProps) {
     </SvgFrame>
   );
 }
+
+/**
+ * Auth phone icon whose subtle signal arc brightens when focused or filled.
+ */
+export function PhoneCallIcon({
+  size = 20,
+  open = false,
+  className = "",
+}: IconProps & { open?: boolean }) {
+  return (
+    <SvgFrame size={size} className={className}>
+      <rect x="6.5" y="3.5" width="11" height="17" rx="2.5" />
+      <path d="M10.5 17H13.5" />
+      <path
+        d="M10 6.5H14"
+        className={`transition-opacity duration-200 motion-reduce:transition-none ${
+          open ? "opacity-100" : "opacity-55"
+        }`}
+      />
+    </SvgFrame>
+  );
+}

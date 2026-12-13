@@ -15,6 +15,7 @@ from app.core.errors import AppError, register_exception_handlers
 from app.core.security import SecurityHeadersMiddleware
 from app.models.base import Base, build_engine, build_session_factory
 from app.models.v1_models import (  # noqa: F401 - ensure tables are registered
+    PasswordResetTokenRow,
     ProductRow,
     ProfileRow,
     RecommendationRow,
@@ -138,6 +139,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.db_engine = engine
     app.state.db_session_factory = session_factory
     app.state.login_failures = {}
+    app.state.reset_requests = {}
 
     app.add_middleware(SecurityHeadersMiddleware, app_env=cfg.app_env)
     app.add_middleware(GZipMiddleware, minimum_size=1024)
