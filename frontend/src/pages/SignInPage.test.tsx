@@ -39,7 +39,7 @@ function renderSignIn(reducedMotion = false, initialRoute = "/login") {
   );
 }
 
-describe("SignInPage — Phone/Email Login, Forgot Password Reset & Diagonal Bias Card", () => {
+describe("SignInPage — Liquid Morphing Blue-and-White Auth Experience", () => {
   beforeEach(() => {
     bindMockApiToSingleton();
   });
@@ -52,18 +52,24 @@ describe("SignInPage — Phone/Email Login, Forgot Password Reset & Diagonal Bia
     delete document.documentElement.dataset.inkTransition;
   });
 
-  it("renders Welcome back, Email or phone, Password, Forgot password?, Sign in, Create an account, Continue as guest", () => {
+  it("renders WELCOME BACK promo, Sign in form, orbital spheres, SVG liquid panel, Remember me, and Continue as guest", () => {
     renderSignIn(true);
 
-    expect(screen.getByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
-    expect(screen.getByText("Pick up where you left off.")).toBeInTheDocument();
+    expect(screen.getByTestId("auth-liquid-container")).toBeInTheDocument();
+    expect(screen.getByTestId("liquid-morph-panel")).toHaveAttribute("data-auth-mode", "login");
+    expect(screen.getByTestId("orbital-sphere-central")).toBeInTheDocument();
+    expect(screen.getByTestId("orbital-sphere-oversized")).toBeInTheDocument();
+    expect(screen.getByTestId("orbital-sphere-small")).toBeInTheDocument();
+
+    expect(screen.getAllByText("WELCOME BACK").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     expect(screen.getByLabelText("Email or phone")).toBeEnabled();
     expect(screen.getByLabelText("Password")).toBeEnabled();
+    expect(screen.getByLabelText("Remember me")).toBeChecked();
     expect(screen.getByRole("button", { name: "Forgot password?" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Create an account" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Continue as guest" })).toBeEnabled();
-    expect(screen.getAllByTestId("tshirt-scene-2d").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("button", { name: "Create account" })).toBeEnabled();
   });
 
   it("toggles password visibility with accessible state", () => {
@@ -83,28 +89,32 @@ describe("SignInPage — Phone/Email Login, Forgot Password Reset & Diagonal Bia
     );
   });
 
-  it("preserves email and phone across Create an account / Back to sign in and shifts focus to the new heading", async () => {
+  it("morphs cleanly between Sign in and Create account, renders HELLO, FRIEND, preserves email/phone, and manages focus", async () => {
     renderSignIn(true);
 
     const loginInput = screen.getByLabelText("Email or phone") as HTMLInputElement;
     fireEvent.input(loginInput, { target: { value: "alex@example.com" } });
 
-    fireEvent.click(screen.getByRole("button", { name: "Create an account" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
 
     const regHeading = await screen.findByRole("heading", { name: "Create account" });
     await waitFor(() => {
       expect(regHeading).toHaveFocus();
     });
 
-    expect((screen.getByLabelText("Email") as HTMLInputElement).value).toBe("alex@example.com");
+    expect(screen.getAllByText("HELLO, FRIEND").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByTestId("liquid-morph-panel")).toHaveAttribute("data-auth-mode", "register");
+    expect(screen.getByLabelText("Full name")).toBeEnabled();
+    expect((screen.getByLabelText("Email address") as HTMLInputElement).value).toBe(
+      "alex@example.com"
+    );
     expect(screen.getByLabelText("Phone number")).toBeEnabled();
-    expect(screen.getByTestId("diagonal-bias-panel")).toHaveClass("bias-panel-register");
 
     fireEvent.input(screen.getByLabelText("Password"), { target: { value: "StrongPass99!" } });
     expect(screen.getByTestId("password-strength-label")).toHaveTextContent(/Strong/i);
 
-    fireEvent.click(screen.getByRole("button", { name: "Back to sign in" }));
-    const loginHeading = await screen.findByRole("heading", { name: "Welcome back" });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    const loginHeading = await screen.findByRole("heading", { name: "Sign in" });
     await waitFor(() => {
       expect(loginHeading).toHaveFocus();
     });
@@ -112,18 +122,18 @@ describe("SignInPage — Phone/Email Login, Forgot Password Reset & Diagonal Bia
       "alex@example.com"
     );
 
-    // Phone number typed in login is carried into Phone number field on Create account
+    // Phone number typed in login carries into Phone number field in Register mode
     fireEvent.input(screen.getByLabelText("Email or phone"), {
       target: { value: "+1 555 234 5678" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Create an account" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
     await screen.findByRole("heading", { name: "Create account" });
     expect((screen.getByLabelText("Phone number") as HTMLInputElement).value).toBe(
       "+1 555 234 5678"
     );
   });
 
-  it("keeps typed identifier mounted across theme switch, supports View Transition & immediate reduced-motion switch", async () => {
+  it("keeps typed identifier mounted across theme switch and supports View Transition", () => {
     renderSignIn(false);
 
     const startVtSpy = vi.fn((cb: () => void) => {
@@ -153,15 +163,14 @@ describe("SignInPage — Phone/Email Login, Forgot Password Reset & Diagonal Bia
     expect(localStorage.getItem("fitcheck-theme")).toBe("dark");
     expect(screen.getByLabelText("Email or phone")).toBe(identifierInput);
 
-    // Continue typing in the exact same mounted field
     fireEvent.input(identifierInput, { target: { value: "taylor@example.com" } });
     expect(identifierInput.value).toBe("taylor@example.com");
   });
 
-  it("validates identifier & phone-only signup, and supports full forgot password OTP -> change password flow", async () => {
+  it("validates fields, handles phone/email signup with full name, and supports forgot-password OTP reset", async () => {
     renderSignIn(true);
 
-    // Invalid identifier & short password error
+    // Invalid identifier & short password
     fireEvent.input(screen.getByLabelText("Email or phone"), { target: { value: "invalid" } });
     fireEvent.input(screen.getByLabelText("Password"), { target: { value: "short" } });
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
@@ -171,8 +180,12 @@ describe("SignInPage — Phone/Email Login, Forgot Password Reset & Diagonal Bia
       expect(screen.getByText("Password must be at least 8 characters.")).toBeInTheDocument();
     });
 
-    // Register a real mock account with phone only so forgot-password reset verifies OTP cleanly
-    await v1Api.register({ phone: "+15553334444", password: "OldPassword9!" });
+    // Register phone-only account with full name
+    await v1Api.register({
+      full_name: "Priya Sharma",
+      phone: "+15553334444",
+      password: "OldPassword9!",
+    });
     await v1Api.logout();
 
     // Guest error surface check
@@ -185,7 +198,7 @@ describe("SignInPage — Phone/Email Login, Forgot Password Reset & Diagonal Bia
     });
     getSessSpy.mockRestore();
 
-    // Open Forgot password flow carrying over phone identifier
+    // Forgot password OTP -> reset password -> back to Sign in
     fireEvent.input(screen.getByLabelText("Email or phone"), {
       target: { value: "+1 555-333-4444" },
     });
@@ -211,7 +224,6 @@ describe("SignInPage — Phone/Email Login, Forgot Password Reset & Diagonal Bia
       await screen.findByRole("heading", { name: "Change your password" })
     ).toBeInTheDocument();
 
-    // Confirm mismatch guard
     fireEvent.change(screen.getByLabelText("New password"), {
       target: { value: "ResetSuccess99!" },
     });
@@ -221,7 +233,6 @@ describe("SignInPage — Phone/Email Login, Forgot Password Reset & Diagonal Bia
     fireEvent.click(screen.getByRole("button", { name: "Change password" }));
     expect(await screen.findByText("Passwords do not match.")).toBeInTheDocument();
 
-    // Submit matching new password -> returns cleanly to Welcome back with notice
     fireEvent.change(screen.getByLabelText("Confirm new password"), {
       target: { value: "ResetSuccess99!" },
     });
@@ -230,7 +241,7 @@ describe("SignInPage — Phone/Email Login, Forgot Password Reset & Diagonal Bia
     expect(
       await screen.findByText("Password updated. You can now sign in with your new password.")
     ).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
   });
 });
 
@@ -240,7 +251,7 @@ describe("App /login alias routing", () => {
     window.history.pushState({}, "", "/");
   });
 
-  it("supports /login directly via SignInPage", () => {
+  it("supports /login directly via SignInPage", async () => {
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({
       matches: query.includes("prefers-reduced-motion"),
       media: query,
@@ -250,6 +261,6 @@ describe("App /login alias routing", () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
     window.history.pushState({}, "", "/login");
     render(<App />);
-    expect(screen.getByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
   });
 });

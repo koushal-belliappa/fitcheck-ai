@@ -32,7 +32,8 @@ export interface UserSummary {
 }
 
 export type AuthRegisterInput =
-  string | { email?: string | null; phone?: string | null; password: string };
+  | string
+  | { full_name?: string | null; email?: string | null; phone?: string | null; password: string };
 
 export interface ForgotPasswordResponse {
   sent: boolean;
@@ -243,7 +244,7 @@ export interface V1ApiClient {
   onSessionChange(listener: (session: SessionResponse) => void): () => void;
   getSession(): Promise<SessionResponse>;
   register(input: AuthRegisterInput, legacyPassword?: string): Promise<SessionResponse>;
-  login(identifier: string, password: string): Promise<SessionResponse>;
+  login(identifier: string, password: string, rememberMe?: boolean): Promise<SessionResponse>;
   logout(): Promise<SessionResponse>;
   requestPasswordReset(identifier: string): Promise<ForgotPasswordResponse>;
   verifyResetCode(identifier: string, code: string): Promise<VerifyResetCodeResponse>;
@@ -629,6 +630,7 @@ class MockV1ApiClient implements V1ApiClient {
   }
 
   async register(input: AuthRegisterInput, legacyPassword?: string): Promise<SessionResponse> {
+    const rawFullName = typeof input === "string" ? "" : (input.full_name ?? "");
     const rawEmail = typeof input === "string" ? input : (input.email ?? "");
     const rawPhone = typeof input === "string" ? "" : (input.phone ?? "");
     const password = typeof input === "string" ? (legacyPassword ?? "") : input.password;
@@ -694,7 +696,8 @@ class MockV1ApiClient implements V1ApiClient {
       );
     }
 
-    const displayName = email ? email.split("@")[0] : `Shopper ••${phone!.slice(-4)}`;
+    const displayName =
+      rawFullName.trim() || (email ? email.split("@")[0] : `Shopper ••${phone!.slice(-4)}`);
     const account = {
       id: `usr-mock-${this.mockAccounts.length + 1}`,
       email,
@@ -716,7 +719,8 @@ class MockV1ApiClient implements V1ApiClient {
     return sess;
   }
 
-  async login(identifier: string, password: string): Promise<SessionResponse> {
+  async login(identifier: string, password: string, rememberMe = true): Promise<SessionResponse> {
+    void rememberMe;
     const parsed = classifyAuthIdentifier(identifier);
     if (!parsed || password.length < 8) {
       throw new V1ApiError(
@@ -1633,6 +1637,7 @@ class LiveV1ApiClient implements V1ApiClient {
       typeof input === "string"
         ? { email: input, phone: null, password: legacyPassword ?? "" }
         : {
+            full_name: input.full_name?.trim() || null,
             email: input.email?.trim() || null,
             phone: input.phone?.trim() || null,
             password: input.password,
@@ -1649,11 +1654,11 @@ class LiveV1ApiClient implements V1ApiClient {
     return data;
   }
 
-  async login(identifier: string, password: string): Promise<SessionResponse> {
+  async login(identifier: string, password: string, rememberMe = true): Promise<SessionResponse> {
     const data = await this.request<SessionResponse>("/auth/login", {
       method: "POST",
       needsCsrf: true,
-      body: JSON.stringify({ identifier, password }),
+      body: JSON.stringify({ identifier, password, remember_me: rememberMe }),
     });
     this.csrfToken = data.csrf_token;
     this.lastSession = data;

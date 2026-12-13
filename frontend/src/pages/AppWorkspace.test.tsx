@@ -121,12 +121,19 @@ describe("AppHomePage end-to-end flows", () => {
 
     // Navigate to Sign in, register, and verify return restores workspace inputs & wishlist now persists
     fireEvent.click(screen.getByRole("link", { name: "Sign in & return here" }));
-    expect(await screen.findByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Create an account" }));
-    fireEvent.input(screen.getByLabelText("Email"), { target: { value: "shopper@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+    const regHeading = await screen.findByRole("heading", { name: "Create account" });
+    await waitFor(() => {
+      expect(regHeading).toBeInTheDocument();
+    });
+    fireEvent.input(screen.getByLabelText("Full name"), { target: { value: "Shopper Alex" } });
+    fireEvent.input(screen.getByLabelText("Email address"), {
+      target: { value: "shopper@example.com" },
+    });
     fireEvent.input(screen.getByLabelText("Password"), { target: { value: "password123" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create account & return" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
 
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Fitting Table Workspace" })).toBeInTheDocument();

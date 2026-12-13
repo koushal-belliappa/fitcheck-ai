@@ -2,8 +2,56 @@
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, .dark, .dark *));
 
 @font-face {
+  font-family: "Inter";
+  src: url("/fonts/inter-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/inter-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/inter-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   font-family: "Barlow Condensed";
   src: url("/fonts/barlow-condensed-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/inter-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/inter-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/inter-600.woff2") format("woff2");
   font-weight: 600;
   font-style: normal;
   font-display: swap;
@@ -421,10 +469,185 @@ html.theme-crossfade *::after {
   transition: background-color 5000s ease-in-out 0s;
 }
 
+/* Liquid Morphing 3D Authentication Design Tokens & Micro-interactions */
+:root {
+  --auth-navy: #082653;
+  --auth-royal: #174da1;
+  --auth-panel: #205db8;
+  --auth-highlight: #4388e8;
+  --auth-sphere-highlight: #8dbeff;
+  --auth-form-surface: #f5f7fa;
+  --auth-input-bg: #e7edf5;
+  --auth-input-border: rgba(23, 77, 161, 0.22);
+  --auth-ink: #101828;
+  --auth-muted: #667085;
+  --auth-danger: #d92d20;
+  --auth-danger-bg: #fef3f2;
+  --auth-border: rgba(255, 255, 255, 0.24);
+}
+
+:root[data-theme="dark"],
+:root.dark {
+  --auth-form-surface: #111927;
+  --auth-input-bg: #1c273b;
+  --auth-input-border: rgba(141, 190, 255, 0.24);
+  --auth-ink: #f0f4fa;
+  --auth-muted: #98a6be;
+  --auth-danger: #f97066;
+  --auth-danger-bg: #3b171b;
+  --auth-border: rgba(141, 190, 255, 0.22);
+}
+
+.font-auth {
+  font-family:
+    "Inter",
+    "DM Sans",
+    system-ui,
+    -apple-system,
+    sans-serif;
+}
+
+.orb-input::placeholder {
+  color: transparent;
+}
+
+.orb-floating-label {
+  transform: translateY(0) scale(1);
+  transform-origin: left top;
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 180ms ease;
+}
+
+.orb-input:focus ~ .orb-floating-label,
+.orb-input:not(:placeholder-shown) ~ .orb-floating-label,
+.orb-input:-webkit-autofill ~ .orb-floating-label,
+.orb-floating-label[data-floated="true"] {
+  transform: translateY(-9px) scale(0.78);
+  color: var(--auth-panel);
+}
+
+:root[data-theme="dark"] .orb-input:focus ~ .orb-floating-label,
+:root.dark .orb-input:focus ~ .orb-floating-label,
+:root[data-theme="dark"] .orb-floating-label[data-floated="true"],
+:root.dark .orb-floating-label[data-floated="true"] {
+  color: var(--auth-sphere-highlight);
+}
+
+.orb-input:-webkit-autofill {
+  -webkit-text-fill-color: var(--auth-ink);
+  box-shadow: 0 0 0 1000px var(--auth-input-bg) inset;
+  transition: background-color 5000s ease-in-out 0s;
+}
+
+@keyframes authErrorShake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-6px);
+  }
+  40% {
+    transform: translateX(6px);
+  }
+  60% {
+    transform: translateX(-4px);
+  }
+  80% {
+    transform: translateX(3px);
+  }
+}
+
+.auth-shake {
+  animation: authErrorShake 360ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+@keyframes authButtonRipple {
+  0% {
+    transform: translate(-50%, -50%) scale(0);
+    opacity: 0.42;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(3.2);
+    opacity: 0;
+  }
+}
+
+.auth-ripple-circle {
+  animation: authButtonRipple 480ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes authHaloFloatA {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(28px, -22px, 0) scale(1.04);
+  }
+}
+
+@keyframes authHaloFloatB {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-26px, 24px, 0) scale(0.96);
+  }
+}
+
+.auth-bg-halo-a {
+  animation: authHaloFloatA 16s ease-in-out infinite;
+}
+
+.auth-bg-halo-b {
+  animation: authHaloFloatB 20s ease-in-out infinite;
+}
+
+@keyframes sphereFloatSlow {
+  0%,
+  100% {
+    transform: translate3d(0, 0px, 0);
+  }
+  50% {
+    transform: translate3d(0, -8px, 0);
+  }
+}
+
+.sphere-idle-float {
+  animation: sphereFloatSlow 6s ease-in-out infinite;
+}
+
+@keyframes authCheckDraw {
+  from {
+    stroke-dashoffset: 32;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.auth-check-stroke {
+  stroke-dasharray: 32;
+  stroke-dashoffset: 32;
+  animation: authCheckDraw 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bias-sweep-left,
   .bias-sweep-right,
-  .auth-stagger-in {
+  .auth-stagger-in,
+  .auth-shake,
+  .auth-ripple-circle,
+  .auth-bg-halo-a,
+  .auth-bg-halo-b,
+  .sphere-idle-float,
+  .auth-check-stroke {
     animation: none !important;
+  }
+  .auth-check-stroke {
+    stroke-dashoffset: 0 !important;
   }
 }

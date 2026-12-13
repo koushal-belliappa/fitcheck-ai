@@ -20,6 +20,7 @@ class SessionResponse(BaseModel):
 
 
 class AuthRegisterRequest(BaseModel):
+    full_name: str | None = Field(default=None, max_length=100)
     email: str | None = Field(default=None, max_length=254)
     phone: str | None = Field(default=None, max_length=32)
     password: str = Field(min_length=8, max_length=128)
@@ -30,6 +31,7 @@ class AuthLoginRequest(BaseModel):
     email: str | None = Field(default=None, max_length=254)
     phone: str | None = Field(default=None, max_length=32)
     password: str = Field(min_length=8, max_length=128)
+    remember_me: bool = True
 
 
 AuthCredentialsRequest = AuthLoginRequest

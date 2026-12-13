@@ -293,12 +293,15 @@ def _create_session_row(
     *,
     user_id: str | None = None,
     is_guest: bool = True,
+    persistent: bool = True,
 ) -> SessionRow:
     now = _utcnow()
     ttl = (
         timedelta(hours=settings.guest_session_ttl_hours)
         if is_guest
-        else timedelta(days=settings.account_session_ttl_days)
+        else (
+            timedelta(days=settings.account_session_ttl_days) if persistent else timedelta(hours=24)
+        )
     )
     row = SessionRow(
         id=f"sess-{secrets.token_hex(12)}",
@@ -427,23 +430,26 @@ def _set_cookie(
     settings: Settings,
     *,
     is_guest: bool = True,
+    persistent: bool = True,
     session_row: SessionRow | None = None,
     user: UserRow | None = None,
 ) -> None:
     max_age = (
         settings.guest_session_ttl_hours * 3600
         if is_guest
-        else settings.account_session_ttl_days * 86400
+        else (settings.account_session_ttl_days * 86400 if persistent else 86400)
     )
-    response.set_cookie(
-        key=SESSION_COOKIE,
-        value=_sign_session_id(session_id, settings),
-        httponly=True,
-        secure=settings.cookie_secure,
-        samesite="lax",
-        path="/",
-        max_age=max_age,
-    )
+    cookie_kwargs: dict[str, Any] = {
+        "key": SESSION_COOKIE,
+        "value": _sign_session_id(session_id, settings),
+        "httponly": True,
+        "secure": settings.cookie_secure,
+        "samesite": "lax",
+        "path": "/",
+    }
+    if persistent:
+        cookie_kwargs["max_age"] = max_age
+    response.set_cookie(**cookie_kwargs)
     if _is_ephemeral_runtime(settings) and session_row is not None:
         exp_dt = _as_utc(session_row.expires_at) or (_utcnow() + timedelta(seconds=max_age))
         last_auth_dt = _as_utc(session_row.last_auth_at)
@@ -458,15 +464,17 @@ def _set_cookie(
             "last_auth_ts": last_auth_dt.timestamp() if last_auth_dt else None,
             "exp_ts": exp_dt.timestamp(),
         }
-        response.set_cookie(
-            key=EPHEMERAL_CTX_COOKIE,
-            value=_sign_ephemeral_claims(claims, settings),
-            httponly=True,
-            secure=settings.cookie_secure,
-            samesite="lax",
-            path="/",
-            max_age=max_age,
-        )
+        eph_kwargs: dict[str, Any] = {
+            "key": EPHEMERAL_CTX_COOKIE,
+            "value": _sign_ephemeral_claims(claims, settings),
+            "httponly": True,
+            "secure": settings.cookie_secure,
+            "samesite": "lax",
+            "path": "/",
+        }
+        if persistent:
+            eph_kwargs["max_age"] = max_age
+        response.set_cookie(**eph_kwargs)
 
 
 def _resolve_or_init_session(request: Request, response: Response, db: Session) -> SessionRow:
@@ -881,7 +889,8 @@ def register_account(
                 status_code=409,
             )
 
-    display_name = (
+    clean_full_name = sanitize_text(body.full_name or "", max_len=100)
+    display_name = clean_full_name or (
         email.split("@", 1)[0] if email else f"Shopper ••{phone[-4:]}" if phone else "Shopper"
     )
     user = UserRow(
@@ -898,10 +907,18 @@ def register_account(
         _migrate_guest_workspace(db, sess.id, user.id)
 
     settings = _get_settings(request)
-    new_sess = _create_session_row(db, settings, user_id=user.id, is_guest=False)
+    new_sess = _create_session_row(db, settings, user_id=user.id, is_guest=False, persistent=True)
     db.delete(sess)
     db.commit()
-    _set_cookie(response, new_sess.id, settings, is_guest=False, session_row=new_sess, user=user)
+    _set_cookie(
+        response,
+        new_sess.id,
+        settings,
+        is_guest=False,
+        persistent=True,
+        session_row=new_sess,
+        user=user,
+    )
     log_safe_event("auth_register", route="/api/v1/auth/register", outcome="created")
     return _session_payload(new_sess, db, settings)
 
@@ -960,10 +977,20 @@ def login_account(
         _migrate_guest_workspace(db, sess.id, user.id)
 
     settings = _get_settings(request)
-    new_sess = _create_session_row(db, settings, user_id=user.id, is_guest=False)
+    new_sess = _create_session_row(
+        db, settings, user_id=user.id, is_guest=False, persistent=body.remember_me
+    )
     db.delete(sess)
     db.commit()
-    _set_cookie(response, new_sess.id, settings, is_guest=False, session_row=new_sess, user=user)
+    _set_cookie(
+        response,
+        new_sess.id,
+        settings,
+        is_guest=False,
+        persistent=body.remember_me,
+        session_row=new_sess,
+        user=user,
+    )
     log_safe_event("auth_login", route="/api/v1/auth/login", outcome="authenticated")
     return _session_payload(new_sess, db, settings)
 
