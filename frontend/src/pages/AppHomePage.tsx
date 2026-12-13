@@ -97,7 +97,29 @@ export default function AppHomePage() {
           if (!isCancelled()) {
             setProfiles(profList);
             setWishlistIds(new Set(wishList.map((p) => p.product_id)));
+            const paramProfile = searchParams.get("profile");
+            const activeSnap = loadWorkspaceSnapshot();
+            const preferredId = paramProfile || activeSnap.profileId;
+            const matched = preferredId ? profList.find((p) => p.id === preferredId) : undefined;
+            if (paramProfile && matched) {
+              setSelectedProfileId(matched.id);
+              setUnit(matched.unit);
+              setPreference(matched.default_preference);
+              if (typeof matched.measurements.chest === "number") {
+                setChest(String(matched.measurements.chest));
+                canonicalChestCmRef.current =
+                  matched.unit === "in"
+                    ? matched.measurements.chest * 2.54
+                    : matched.measurements.chest;
+              }
+            } else if (preferredId && !matched) {
+              setSelectedProfileId(null);
+            }
           }
+        } else {
+          setProfiles([]);
+          setWishlistIds(new Set());
+          setSelectedProfileId(null);
         }
       } catch {
         // Backend session/product checks below will surface connectivity errors directly.
@@ -223,8 +245,18 @@ export default function AppHomePage() {
   useEffect(() => {
     let cancelled = false;
     void loadWorkspace(() => cancelled);
+    const unsub = v1Api.onSessionChange((next) => {
+      if (cancelled) return;
+      setAuthenticated(next.authenticated);
+      if (!next.authenticated) {
+        setProfiles([]);
+        setWishlistIds(new Set());
+        setSelectedProfileId(null);
+      }
+    });
     return () => {
       cancelled = true;
+      unsub();
     };
   }, [loadWorkspace]);
 

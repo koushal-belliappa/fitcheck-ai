@@ -28,12 +28,12 @@ test.describe("Fitting Room After Dark Sign-in Screen", () => {
     // Theme switch persistence across reload
     const toggle = page.getByRole("button", { name: /Switch to (dark|light) mode/ }).first();
     const beforeTheme = await page.locator("html").getAttribute("data-theme");
+    const expectedAfter = beforeTheme === "dark" ? "light" : "dark";
     await toggle.click();
-    const afterTheme = await page.locator("html").getAttribute("data-theme");
-    expect(afterTheme).not.toBe(beforeTheme);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", expectedAfter);
 
     await page.reload();
-    await expect(page.locator("html")).toHaveAttribute("data-theme", afterTheme ?? "dark");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", expectedAfter);
   });
 
   test("renders static garment illustration when prefers-reduced-motion is set and skips 3D", async ({

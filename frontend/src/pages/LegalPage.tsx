@@ -56,10 +56,22 @@ export default function LegalPage({ kind }: { kind: LegalPageKind }) {
 
   useEffect(() => {
     if (kind !== "privacy") return;
+    let cancelled = false;
     v1Api
       .getSession()
-      .then((s) => setAuthenticated(s.authenticated))
-      .catch(() => setAuthenticated(false));
+      .then((s) => {
+        if (!cancelled) setAuthenticated(s.authenticated);
+      })
+      .catch(() => {
+        if (!cancelled) setAuthenticated(false);
+      });
+    const unsub = v1Api.onSessionChange((next) => {
+      if (!cancelled) setAuthenticated(next.authenticated);
+    });
+    return () => {
+      cancelled = true;
+      unsub();
+    };
   }, [kind]);
 
   const handleExport = async () => {

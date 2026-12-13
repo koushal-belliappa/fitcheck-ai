@@ -24,8 +24,12 @@ export function AppShell({ children }: AppShellProps) {
       .catch(() => {
         // Session pill degrades gracefully when backend is unreachable; workspace mutations show errors directly.
       });
+    const unsub = v1Api.onSessionChange((next) => {
+      if (!cancelled) setSession(next);
+    });
     return () => {
       cancelled = true;
+      unsub();
     };
   }, [location.pathname]);
 

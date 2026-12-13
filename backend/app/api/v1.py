@@ -1,7 +1,9 @@
+import base64
 import hashlib
 import hmac
 import importlib.util
 import json
+import os
 import secrets
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -83,6 +85,7 @@ from app.workers.tryon_worker import _advance_demo_job, cleanup_expired_records
 router = APIRouter(prefix="/api/v1", tags=["v1"])
 
 SESSION_COOKIE = "fitcheck_session"
+EPHEMERAL_CTX_COOKIE = "fitcheck_ephemeral_ctx"
 CONSENT_VERSION = "2026-12-v1"
 
 # Aligned canonical demo products shared by frontend & backend:
@@ -292,8 +295,111 @@ def _create_session_row(
     return row
 
 
+def _is_ephemeral_runtime(settings: Settings) -> bool:
+    is_vercel = os.environ.get("VERCEL") == "1" or bool(os.environ.get("VERCEL_ENV"))
+    return is_vercel and settings.database_url.startswith("sqlite")
+
+
+def _sign_ephemeral_claims(claims: dict[str, Any], settings: Settings) -> str:
+    raw = json.dumps(claims, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    sig = hmac.new(
+        settings.session_secret.encode("utf-8"),
+        b64.encode("ascii"),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"{b64}.{sig}"
+
+
+def _unsign_ephemeral_claims(token: str | None, settings: Settings) -> dict[str, Any] | None:
+    if not token or "." not in token:
+        return None
+    b64, sig = token.rsplit(".", 1)
+    expected = hmac.new(
+        settings.session_secret.encode("utf-8"),
+        b64.encode("ascii"),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return None
+    try:
+        padded = b64 + ("=" * ((4 - len(b64) % 4) % 4))
+        parsed = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
+
+
+def _hydrate_ephemeral_session(
+    request: Request, db: Session, settings: Settings, session_id: str
+) -> SessionRow | None:
+    """Re-hydrate an active HMAC-signed session into an ephemeral /tmp SQLite instance."""
+    if not _is_ephemeral_runtime(settings):
+        return None
+    claims = _unsign_ephemeral_claims(request.cookies.get(EPHEMERAL_CTX_COOKIE), settings)
+    if not claims or claims.get("sid") != session_id:
+        return None
+    exp_ts = claims.get("exp_ts")
+    now = _utcnow()
+    if not isinstance(exp_ts, (int, float)) or exp_ts <= now.timestamp():
+        return None
+
+    is_guest = bool(claims.get("is_guest", True))
+    csrf_tok = claims.get("csrf")
+    if not isinstance(csrf_tok, str) or len(csrf_tok) < 8:
+        return None
+
+    user_id: str | None = None
+    if not is_guest:
+        uid = claims.get("uid")
+        email = claims.get("email")
+        display_name = claims.get("display_name") or (
+            email.split("@", 1)[0] if isinstance(email, str) and "@" in email else "Shopper"
+        )
+        if not isinstance(uid, str) or not isinstance(email, str):
+            return None
+        user = db.get(UserRow, uid)
+        if user is None:
+            user = db.scalar(select(UserRow).where(UserRow.email == email))
+        if user is None:
+            user = UserRow(
+                id=uid,
+                email=email,
+                password_hash="__ephemeral_session_only__",
+                display_name=str(display_name),
+            )
+            db.add(user)
+            db.commit()
+        user_id = user.id
+
+    last_auth_ts = claims.get("last_auth_ts")
+    last_auth_at = (
+        datetime.fromtimestamp(float(last_auth_ts), tz=UTC)
+        if isinstance(last_auth_ts, (int, float))
+        else None
+    )
+    hydrated = SessionRow(
+        id=session_id,
+        user_id=user_id,
+        csrf_token=csrf_tok,
+        is_guest=is_guest,
+        last_auth_at=last_auth_at,
+        expires_at=datetime.fromtimestamp(float(exp_ts), tz=UTC),
+    )
+    db.add(hydrated)
+    db.commit()
+    db.refresh(hydrated)
+    return hydrated
+
+
 def _set_cookie(
-    response: Response, session_id: str, settings: Settings, *, is_guest: bool = True
+    response: Response,
+    session_id: str,
+    settings: Settings,
+    *,
+    is_guest: bool = True,
+    session_row: SessionRow | None = None,
+    user: UserRow | None = None,
 ) -> None:
     max_age = (
         settings.guest_session_ttl_hours * 3600
@@ -309,6 +415,28 @@ def _set_cookie(
         path="/",
         max_age=max_age,
     )
+    if _is_ephemeral_runtime(settings) and session_row is not None:
+        exp_dt = _as_utc(session_row.expires_at) or (_utcnow() + timedelta(seconds=max_age))
+        last_auth_dt = _as_utc(session_row.last_auth_at)
+        claims = {
+            "sid": session_row.id,
+            "uid": user.id if user else None,
+            "email": user.email if user else None,
+            "display_name": user.display_name if user else None,
+            "is_guest": bool(session_row.is_guest),
+            "csrf": session_row.csrf_token,
+            "last_auth_ts": last_auth_dt.timestamp() if last_auth_dt else None,
+            "exp_ts": exp_dt.timestamp(),
+        }
+        response.set_cookie(
+            key=EPHEMERAL_CTX_COOKIE,
+            value=_sign_ephemeral_claims(claims, settings),
+            httponly=True,
+            secure=settings.cookie_secure,
+            samesite="lax",
+            path="/",
+            max_age=max_age,
+        )
 
 
 def _resolve_or_init_session(request: Request, response: Response, db: Session) -> SessionRow:
@@ -321,8 +449,11 @@ def _resolve_or_init_session(request: Request, response: Response, db: Session) 
         exp = _as_utc(existing.expires_at) if existing else None
         if existing and exp and exp > now:
             return existing
+        hydrated = _hydrate_ephemeral_session(request, db, settings, session_id)
+        if hydrated is not None:
+            return hydrated
     fresh = _create_session_row(db, settings, user_id=None, is_guest=True)
-    _set_cookie(response, fresh.id, settings, is_guest=True)
+    _set_cookie(response, fresh.id, settings, is_guest=True, session_row=fresh)
     return fresh
 
 
@@ -341,6 +472,8 @@ def _require_csrf(
             status_code=401,
         )
     sess = db.get(SessionRow, session_id)
+    if sess is None:
+        sess = _hydrate_ephemeral_session(request, db, settings, session_id)
     exp = _as_utc(sess.expires_at) if sess else None
     if sess is None or exp is None or exp <= _utcnow():
         raise AppError(
@@ -370,7 +503,10 @@ def _require_auth(sess: SessionRow, db: Session) -> UserRow:
     return user
 
 
-def _session_payload(sess: SessionRow, db: Session) -> SessionResponse:
+def _session_payload(
+    sess: SessionRow, db: Session, settings: Settings | None = None
+) -> SessionResponse:
+    ephemeral = _is_ephemeral_runtime(settings) if settings is not None else False
     if not sess.is_guest and sess.user_id:
         user = db.get(UserRow, sess.user_id)
         if user:
@@ -383,6 +519,7 @@ def _session_payload(sess: SessionRow, db: Session) -> SessionResponse:
                     is_guest=False,
                 ),
                 csrf_token=sess.csrf_token,
+                ephemeral_storage=ephemeral,
             )
     return SessionResponse(
         authenticated=False,
@@ -393,6 +530,7 @@ def _session_payload(sess: SessionRow, db: Session) -> SessionResponse:
             is_guest=True,
         ),
         csrf_token=sess.csrf_token,
+        ephemeral_storage=ephemeral,
     )
 
 
@@ -469,7 +607,7 @@ def get_session(
     db: Session = Depends(_get_db),
 ) -> SessionResponse:
     sess = _resolve_or_init_session(request, response, db)
-    return _session_payload(sess, db)
+    return _session_payload(sess, db, _get_settings(request))
 
 
 @router.post("/auth/register", response_model=SessionResponse, status_code=201)
@@ -513,9 +651,9 @@ def register_account(
     new_sess = _create_session_row(db, settings, user_id=user.id, is_guest=False)
     db.delete(sess)
     db.commit()
-    _set_cookie(response, new_sess.id, settings, is_guest=False)
+    _set_cookie(response, new_sess.id, settings, is_guest=False, session_row=new_sess, user=user)
     log_safe_event("auth_register", route="/api/v1/auth/register", outcome="created")
-    return _session_payload(new_sess, db)
+    return _session_payload(new_sess, db, settings)
 
 
 @router.post("/auth/login", response_model=SessionResponse)
@@ -557,9 +695,9 @@ def login_account(
     new_sess = _create_session_row(db, settings, user_id=user.id, is_guest=False)
     db.delete(sess)
     db.commit()
-    _set_cookie(response, new_sess.id, settings, is_guest=False)
+    _set_cookie(response, new_sess.id, settings, is_guest=False, session_row=new_sess, user=user)
     log_safe_event("auth_login", route="/api/v1/auth/login", outcome="authenticated")
-    return _session_payload(new_sess, db)
+    return _session_payload(new_sess, db, settings)
 
 
 @router.post("/auth/logout", response_model=SessionResponse)
@@ -573,8 +711,8 @@ def logout_account(
     db.delete(sess)
     db.commit()
     fresh_guest = _create_session_row(db, settings, user_id=None, is_guest=True)
-    _set_cookie(response, fresh_guest.id, settings, is_guest=True)
-    return _session_payload(fresh_guest, db)
+    _set_cookie(response, fresh_guest.id, settings, is_guest=True, session_row=fresh_guest)
+    return _session_payload(fresh_guest, db, settings)
 
 
 # ---------------- Products & Charts ----------------
@@ -1757,6 +1895,6 @@ def delete_account(
 
     settings = _get_settings(request)
     fresh_guest = _create_session_row(db, settings, user_id=None, is_guest=True)
-    _set_cookie(response, fresh_guest.id, settings, is_guest=True)
+    _set_cookie(response, fresh_guest.id, settings, is_guest=True, session_row=fresh_guest)
     log_safe_event("account_deleted", route="/api/v1/account", outcome="deleted")
     return {"deleted": True}

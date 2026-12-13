@@ -15,6 +15,7 @@ class SessionResponse(BaseModel):
     authenticated: bool
     user: UserSummary
     csrf_token: str
+    ephemeral_storage: bool = False
 
 
 class AuthCredentialsRequest(BaseModel):

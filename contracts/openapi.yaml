@@ -63,6 +63,9 @@ components:
           $ref: "#/components/schemas/UserSummary"
         csrf_token:
           type: string
+        ephemeral_storage:
+          type: boolean
+          default: false
 
     AuthCredentialsRequest:
       type: object

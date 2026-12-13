@@ -46,4 +46,38 @@ test.describe("FitCheck Full Shopper & Account Workspace Flow", () => {
       .analyze();
     expect(results.violations).toEqual([]);
   });
+
+  test("personal tools supports sign-in return, profile creation/editing, history, wishlist, compare, and clean sign-out", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto("/tools");
+
+    await expect(
+      page.getByRole("heading", { name: "Sign in to access saved tools" })
+    ).toBeVisible();
+    await page.getByRole("link", { name: "Sign in or create account" }).click();
+
+    await page.getByRole("button", { name: "Create an account" }).click();
+    await page.locator("#auth-email-register").fill(`tools-e2e-${Date.now()}@example.com`);
+    await page.locator("#auth-password-register").fill("FitCheck99!");
+    await page.getByRole("button", { name: "Create account & return" }).click();
+
+    await page.waitForURL(/\/tools$/);
+    await expect(page.getByRole("heading", { name: /Saved Profiles/ })).toBeVisible();
+
+    await page.getByLabel("Profile name").fill("Me");
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByRole("heading", { name: "Me" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Edit" }).click();
+    await page.getByLabel("Profile name").fill("Me Updated");
+    await page.getByRole("button", { name: "Update profile" }).click();
+    await expect(page.getByRole("heading", { name: "Me Updated" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Sign in to access saved tools" })
+    ).toBeVisible();
+  });
 });

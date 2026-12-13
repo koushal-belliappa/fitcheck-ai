@@ -173,4 +173,24 @@ describe("v1Api dual-mode client", () => {
     const secondHeaders = fetchMock.mock.calls[1]?.[1]?.headers as Headers;
     expect(secondHeaders.get("X-CSRF-Token")).toBe("csrf-rel-1");
   });
+
+  it("coalesces concurrent getSession calls into one request", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          authenticated: false,
+          user: { id: "g1", email: null, display_name: "Guest", is_guest: true },
+          csrf_token: "csrf-shared-1",
+          ephemeral_storage: false,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createV1Client("live");
+    const [s1, s2] = await Promise.all([client.getSession(), client.getSession()]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(s1.csrf_token).toBe("csrf-shared-1");
+    expect(s2.csrf_token).toBe("csrf-shared-1");
+  });
 });

@@ -9,6 +9,7 @@ function bindMockApiToSingleton() {
   const mock = createV1Client("mock");
   Object.assign(v1Api, {
     mode: "mock",
+    onSessionChange: mock.onSessionChange.bind(mock),
     getSession: mock.getSession.bind(mock),
     register: mock.register.bind(mock),
     login: mock.login.bind(mock),

@@ -25,6 +25,7 @@ export interface SessionResponse {
   authenticated: boolean;
   user: UserSummary;
   csrf_token: string;
+  ephemeral_storage?: boolean;
 }
 
 export interface ChartRowSpec {
@@ -197,6 +198,7 @@ export class V1ApiError extends Error {
 
 export interface V1ApiClient {
   readonly mode: ApiMode;
+  onSessionChange(listener: (session: SessionResponse) => void): () => void;
   getSession(): Promise<SessionResponse>;
   register(email: string, password: string): Promise<SessionResponse>;
   login(email: string, password: string): Promise<SessionResponse>;
@@ -471,6 +473,25 @@ function computeMockRecommendation(
   };
 }
 
+const sessionListeners = new Set<(session: SessionResponse) => void>();
+
+function emitSessionChange(session: SessionResponse): void {
+  for (const listener of sessionListeners) {
+    try {
+      listener(session);
+    } catch {
+      // Ignore subscriber errors during auth transitions.
+    }
+  }
+}
+
+export function subscribeSessionChange(listener: (session: SessionResponse) => void): () => void {
+  sessionListeners.add(listener);
+  return () => {
+    sessionListeners.delete(listener);
+  };
+}
+
 class MockV1ApiClient implements V1ApiClient {
   readonly mode: ApiMode = "mock";
   private authenticated = false;
@@ -493,6 +514,10 @@ class MockV1ApiClient implements V1ApiClient {
   private profiles: Profile[] = [];
   private wishlist = new Set<string>();
   private shares = new Map<string, { summary: ShareSummaryResponse; revoked: boolean }>();
+
+  onSessionChange(listener: (session: SessionResponse) => void): () => void {
+    return subscribeSessionChange(listener);
+  }
 
   private requireSignedIn(): void {
     if (!this.authenticated) {
@@ -534,7 +559,9 @@ class MockV1ApiClient implements V1ApiClient {
       display_name: email.split("@")[0],
       is_guest: false,
     };
-    return this.getSession();
+    const sess = await this.getSession();
+    emitSessionChange(sess);
+    return sess;
   }
 
   async login(email: string, password: string): Promise<SessionResponse> {
@@ -551,13 +578,17 @@ class MockV1ApiClient implements V1ApiClient {
       display_name: email.split("@")[0],
       is_guest: false,
     };
-    return this.getSession();
+    const sess = await this.getSession();
+    emitSessionChange(sess);
+    return sess;
   }
 
   async logout(): Promise<SessionResponse> {
     this.authenticated = false;
     this.user = { id: "sess-mock-guest", email: null, display_name: "Guest", is_guest: true };
-    return this.getSession();
+    const sess = await this.getSession();
+    emitSessionChange(sess);
+    return sess;
   }
 
   async getSampleProducts(): Promise<ProductSummary[]> {
@@ -1029,9 +1060,63 @@ class MockV1ApiClient implements V1ApiClient {
   }
 }
 
+interface EphemeralVault {
+  profiles: Profile[];
+  recs: RecommendationResponse[];
+  wishlist: ProductSummary[];
+}
+
+function readEphemeralVault(userId: string): EphemeralVault {
+  try {
+    const raw = window.localStorage.getItem(`fitcheck.ephemeral_vault.v1.${userId}`);
+    if (!raw) return { profiles: [], recs: [], wishlist: [] };
+    const parsed = JSON.parse(raw) as Partial<EphemeralVault>;
+    return {
+      profiles: Array.isArray(parsed.profiles) ? parsed.profiles : [],
+      recs: Array.isArray(parsed.recs) ? parsed.recs : [],
+      wishlist: Array.isArray(parsed.wishlist) ? parsed.wishlist : [],
+    };
+  } catch {
+    return { profiles: [], recs: [], wishlist: [] };
+  }
+}
+
+function writeEphemeralVault(userId: string, vault: EphemeralVault): void {
+  try {
+    window.localStorage.setItem(`fitcheck.ephemeral_vault.v1.${userId}`, JSON.stringify(vault));
+  } catch {
+    // Ignore storage write errors in restricted browsing contexts.
+  }
+}
+
+function clearEphemeralVault(userId: string): void {
+  try {
+    window.localStorage.removeItem(`fitcheck.ephemeral_vault.v1.${userId}`);
+  } catch {
+    // Ignore storage delete errors.
+  }
+}
+
 class LiveV1ApiClient implements V1ApiClient {
   readonly mode: ApiMode = "live";
   private csrfToken: string | null = null;
+  private lastSession: SessionResponse | null = null;
+  private inFlightSession: Promise<SessionResponse> | null = null;
+
+  onSessionChange(listener: (session: SessionResponse) => void): () => void {
+    return subscribeSessionChange(listener);
+  }
+
+  private get ephemeralUserId(): string | null {
+    if (
+      this.lastSession?.ephemeral_storage &&
+      this.lastSession.authenticated &&
+      this.lastSession.user.id
+    ) {
+      return this.lastSession.user.id;
+    }
+    return null;
+  }
 
   private url(path: string): string {
     return `${clientEnv.apiBaseUrl}/api/v1${path}`;
@@ -1128,9 +1213,18 @@ class LiveV1ApiClient implements V1ApiClient {
   }
 
   async getSession(): Promise<SessionResponse> {
-    const data = await this.request<SessionResponse>("/session", { method: "GET" });
-    this.csrfToken = data.csrf_token;
-    return data;
+    if (this.inFlightSession) {
+      return this.inFlightSession;
+    }
+    this.inFlightSession = (async () => {
+      const data = await this.request<SessionResponse>("/session", { method: "GET" });
+      this.csrfToken = data.csrf_token;
+      this.lastSession = data;
+      return data;
+    })().finally(() => {
+      this.inFlightSession = null;
+    });
+    return this.inFlightSession;
   }
 
   async register(email: string, password: string): Promise<SessionResponse> {
@@ -1140,6 +1234,9 @@ class LiveV1ApiClient implements V1ApiClient {
       body: JSON.stringify({ email, password }),
     });
     this.csrfToken = data.csrf_token;
+    this.lastSession = data;
+    this.inFlightSession = null;
+    emitSessionChange(data);
     return data;
   }
 
@@ -1150,6 +1247,9 @@ class LiveV1ApiClient implements V1ApiClient {
       body: JSON.stringify({ email, password }),
     });
     this.csrfToken = data.csrf_token;
+    this.lastSession = data;
+    this.inFlightSession = null;
+    emitSessionChange(data);
     return data;
   }
 
@@ -1159,6 +1259,9 @@ class LiveV1ApiClient implements V1ApiClient {
       needsCsrf: true,
     });
     this.csrfToken = data.csrf_token;
+    this.lastSession = data;
+    this.inFlightSession = null;
+    emitSessionChange(data);
     return data;
   }
 
@@ -1212,22 +1315,42 @@ class LiveV1ApiClient implements V1ApiClient {
     });
   }
 
-  recommendSize(input: {
+  async recommendSize(input: {
     product_id: string;
     measurements: Record<string, number>;
     unit: UnitSystem;
     preference: FitPreference;
     profile_id?: string | null;
   }): Promise<RecommendationResponse> {
-    return this.request<RecommendationResponse>("/recommendations", {
+    const rec = await this.request<RecommendationResponse>("/recommendations", {
       method: "POST",
       needsCsrf: true,
       body: JSON.stringify(input),
     });
+    const uid = this.ephemeralUserId;
+    if (uid) {
+      const vault = readEphemeralVault(uid);
+      writeEphemeralVault(uid, {
+        ...vault,
+        recs: [rec, ...vault.recs.filter((r) => r.id !== rec.id)].slice(0, 50),
+      });
+    }
+    return rec;
   }
 
-  getRecommendation(recId: string): Promise<RecommendationResponse> {
-    return this.request<RecommendationResponse>(`/recommendations/${encodeURIComponent(recId)}`);
+  async getRecommendation(recId: string): Promise<RecommendationResponse> {
+    try {
+      return await this.request<RecommendationResponse>(
+        `/recommendations/${encodeURIComponent(recId)}`
+      );
+    } catch (err) {
+      const uid = this.ephemeralUserId;
+      if (uid && err instanceof V1ApiError && err.status === 404) {
+        const fallback = readEphemeralVault(uid).recs.find((r) => r.id === recId);
+        if (fallback) return fallback;
+      }
+      throw err;
+    }
   }
 
   getTryOnCapabilities(): Promise<TryOnCapabilitiesResponse> {
@@ -1279,67 +1402,226 @@ class LiveV1ApiClient implements V1ApiClient {
     });
   }
 
-  listProfiles(): Promise<Profile[]> {
-    return this.request<Profile[]>("/profiles");
+  async listProfiles(): Promise<Profile[]> {
+    const remote = await this.request<Profile[]>("/profiles");
+    const uid = this.ephemeralUserId;
+    if (!uid) return remote;
+    const vault = readEphemeralVault(uid);
+    if (remote.length > 0) {
+      writeEphemeralVault(uid, { ...vault, profiles: remote });
+      return remote;
+    }
+    if (vault.profiles.length > 0) {
+      // Re-seed cold ephemeral serverless container so brand memory & IDs remain functional
+      const reseeded: Profile[] = [];
+      for (const p of vault.profiles) {
+        try {
+          const created = await this.request<Profile>("/profiles", {
+            method: "POST",
+            needsCsrf: true,
+            body: JSON.stringify({
+              name: p.name,
+              unit: p.unit,
+              default_preference: p.default_preference,
+              measurements: p.measurements,
+              brand_sizes: p.brand_sizes,
+            }),
+          });
+          reseeded.push(created);
+        } catch {
+          reseeded.push(p);
+        }
+      }
+      writeEphemeralVault(uid, { ...vault, profiles: reseeded });
+      return reseeded;
+    }
+    return remote;
   }
 
-  createProfile(input: Omit<Profile, "id" | "created_at">): Promise<Profile> {
-    return this.request<Profile>("/profiles", {
+  async createProfile(input: Omit<Profile, "id" | "created_at">): Promise<Profile> {
+    const created = await this.request<Profile>("/profiles", {
       method: "POST",
       needsCsrf: true,
       body: JSON.stringify(input),
     });
+    const uid = this.ephemeralUserId;
+    if (uid) {
+      const vault = readEphemeralVault(uid);
+      writeEphemeralVault(uid, {
+        ...vault,
+        profiles: [...vault.profiles.filter((p) => p.id !== created.id), created],
+      });
+    }
+    return created;
   }
 
-  updateProfile(profileId: string, input: Omit<Profile, "id" | "created_at">): Promise<Profile> {
-    return this.request<Profile>(`/profiles/${encodeURIComponent(profileId)}`, {
-      method: "PATCH",
-      needsCsrf: true,
-      body: JSON.stringify(input),
-    });
+  async updateProfile(
+    profileId: string,
+    input: Omit<Profile, "id" | "created_at">
+  ): Promise<Profile> {
+    let updated: Profile;
+    try {
+      updated = await this.request<Profile>(`/profiles/${encodeURIComponent(profileId)}`, {
+        method: "PATCH",
+        needsCsrf: true,
+        body: JSON.stringify(input),
+      });
+    } catch (err) {
+      const uid = this.ephemeralUserId;
+      if (uid && err instanceof V1ApiError && err.status === 404) {
+        updated = await this.request<Profile>("/profiles", {
+          method: "POST",
+          needsCsrf: true,
+          body: JSON.stringify(input),
+        });
+      } else {
+        throw err;
+      }
+    }
+    const uid = this.ephemeralUserId;
+    if (uid) {
+      const vault = readEphemeralVault(uid);
+      writeEphemeralVault(uid, {
+        ...vault,
+        profiles: [
+          ...vault.profiles.filter((p) => p.id !== profileId && p.id !== updated.id),
+          updated,
+        ],
+      });
+    }
+    return updated;
   }
 
-  deleteProfile(profileId: string): Promise<{ deleted: boolean }> {
-    return this.request<{ deleted: boolean }>(`/profiles/${encodeURIComponent(profileId)}`, {
-      method: "DELETE",
-      needsCsrf: true,
-    });
+  async deleteProfile(profileId: string): Promise<{ deleted: boolean }> {
+    let out: { deleted: boolean };
+    try {
+      out = await this.request<{ deleted: boolean }>(`/profiles/${encodeURIComponent(profileId)}`, {
+        method: "DELETE",
+        needsCsrf: true,
+      });
+    } catch (err) {
+      const uid = this.ephemeralUserId;
+      if (uid && err instanceof V1ApiError && err.status === 404) {
+        out = { deleted: true };
+      } else {
+        throw err;
+      }
+    }
+    const uid = this.ephemeralUserId;
+    if (uid) {
+      const vault = readEphemeralVault(uid);
+      writeEphemeralVault(uid, {
+        ...vault,
+        profiles: vault.profiles.filter((p) => p.id !== profileId),
+      });
+    }
+    return out;
   }
 
-  getHistory(): Promise<RecommendationResponse[]> {
-    return this.request<RecommendationResponse[]>("/history");
+  async getHistory(): Promise<RecommendationResponse[]> {
+    const remote = await this.request<RecommendationResponse[]>("/history");
+    const uid = this.ephemeralUserId;
+    if (!uid) return remote;
+    const vault = readEphemeralVault(uid);
+    const merged = new Map<string, RecommendationResponse>();
+    for (const r of vault.recs) merged.set(r.id, r);
+    for (const r of remote) merged.set(r.id, r);
+    const combined = [...merged.values()].sort(
+      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    );
+    writeEphemeralVault(uid, { ...vault, recs: combined.slice(0, 50) });
+    return combined;
   }
 
-  getWishlist(): Promise<ProductSummary[]> {
-    return this.request<ProductSummary[]>("/wishlist");
+  async getWishlist(): Promise<ProductSummary[]> {
+    const remote = await this.request<ProductSummary[]>("/wishlist");
+    const uid = this.ephemeralUserId;
+    if (!uid) return remote;
+    const vault = readEphemeralVault(uid);
+    if (remote.length > 0) {
+      writeEphemeralVault(uid, { ...vault, wishlist: remote });
+      return remote;
+    }
+    return vault.wishlist;
   }
 
-  addWishlist(productId: string): Promise<{ saved: boolean; product_id: string }> {
-    return this.request<{ saved: boolean; product_id: string }>(
+  async addWishlist(productId: string): Promise<{ saved: boolean; product_id: string }> {
+    const res = await this.request<{ saved: boolean; product_id: string }>(
       `/wishlist/${encodeURIComponent(productId)}`,
       { method: "PUT", needsCsrf: true }
     );
+    const uid = this.ephemeralUserId;
+    if (uid) {
+      try {
+        const prod = await this.getProduct(productId);
+        const vault = readEphemeralVault(uid);
+        writeEphemeralVault(uid, {
+          ...vault,
+          wishlist: [...vault.wishlist.filter((w) => w.product_id !== productId), prod],
+        });
+      } catch {
+        // Ignore mirror error on non-fatal product summary lookup.
+      }
+    }
+    return res;
   }
 
-  removeWishlist(productId: string): Promise<{ saved: boolean; product_id: string }> {
-    return this.request<{ saved: boolean; product_id: string }>(
+  async removeWishlist(productId: string): Promise<{ saved: boolean; product_id: string }> {
+    const res = await this.request<{ saved: boolean; product_id: string }>(
       `/wishlist/${encodeURIComponent(productId)}`,
       { method: "DELETE", needsCsrf: true }
     );
+    const uid = this.ephemeralUserId;
+    if (uid) {
+      const vault = readEphemeralVault(uid);
+      writeEphemeralVault(uid, {
+        ...vault,
+        wishlist: vault.wishlist.filter((w) => w.product_id !== productId),
+      });
+    }
+    return res;
   }
 
-  saveRecommendationFeedback(
+  async saveRecommendationFeedback(
     recId: string,
     input: { outcome: FeedbackOutcome; area?: FeedbackArea | null }
   ): Promise<RecommendationResponse> {
-    return this.request<RecommendationResponse>(
-      `/recommendations/${encodeURIComponent(recId)}/feedback`,
-      {
-        method: "PUT",
-        needsCsrf: true,
-        body: JSON.stringify(input),
+    let updated: RecommendationResponse;
+    try {
+      updated = await this.request<RecommendationResponse>(
+        `/recommendations/${encodeURIComponent(recId)}/feedback`,
+        {
+          method: "PUT",
+          needsCsrf: true,
+          body: JSON.stringify(input),
+        }
+      );
+    } catch (err) {
+      const uid = this.ephemeralUserId;
+      if (uid && err instanceof V1ApiError && err.status === 404) {
+        const existing = readEphemeralVault(uid).recs.find((r) => r.id === recId);
+        if (existing) {
+          updated = {
+            ...existing,
+            feedback_outcome: input.outcome,
+            feedback_area: input.area ?? null,
+          };
+        } else {
+          throw err;
+        }
+      } else {
+        throw err;
       }
-    );
+    }
+    const uid = this.ephemeralUserId;
+    if (uid) {
+      const vault = readEphemeralVault(uid);
+      writeEphemeralVault(uid, {
+        ...vault,
+        recs: vault.recs.map((r) => (r.id === recId ? updated : r)),
+      });
+    }
+    return updated;
   }
 
   createShare(recId: string): Promise<ShareSummaryResponse> {
@@ -1368,11 +1650,16 @@ class LiveV1ApiClient implements V1ApiClient {
   }
 
   async deleteAccount(): Promise<{ deleted: boolean }> {
+    const prevUid = this.ephemeralUserId;
     const out = await this.request<{ deleted: boolean }>("/account", {
       method: "DELETE",
       needsCsrf: true,
     });
+    if (prevUid) clearEphemeralVault(prevUid);
     this.csrfToken = null;
+    this.inFlightSession = null;
+    const fresh = await this.getSession();
+    emitSessionChange(fresh);
     return out;
   }
 }

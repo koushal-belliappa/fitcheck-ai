@@ -194,8 +194,8 @@ export default function SignInPage() {
       setStaggerActive(false);
       setMode(nextMode);
       window.requestAnimationFrame(() => {
-        setValue("email", preservedEmail);
-        setValue("password", preservedPassword);
+        if (!getValues("email") && preservedEmail) setValue("email", preservedEmail);
+        if (!getValues("password") && preservedPassword) setValue("password", preservedPassword);
         const target =
           nextMode === "register" ? registerHeadingRef.current : loginHeadingRef.current;
         target?.focus({ preventScroll: true });
@@ -213,10 +213,10 @@ export default function SignInPage() {
       setOutgoingGhost(null);
     }, 240);
 
-    // Re-sync email/password and move keyboard focus cleanly to the new heading
+    // Re-sync email/password only if empty and move keyboard focus cleanly to the new heading
     window.requestAnimationFrame(() => {
-      setValue("email", preservedEmail);
-      setValue("password", preservedPassword);
+      if (!getValues("email") && preservedEmail) setValue("email", preservedEmail);
+      if (!getValues("password") && preservedPassword) setValue("password", preservedPassword);
       const target = nextMode === "register" ? registerHeadingRef.current : loginHeadingRef.current;
       target?.focus({ preventScroll: true });
     });
@@ -287,7 +287,8 @@ export default function SignInPage() {
     setGuestLoading(true);
     try {
       await v1Api.getSession();
-      navigate(returnTo, { replace: true });
+      const guestTarget = returnTo.startsWith("/tools") ? "/app" : returnTo;
+      navigate(guestTarget, { replace: true });
     } catch (err) {
       triggerCoralFeedback();
       setServerError(

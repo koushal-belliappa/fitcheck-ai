@@ -793,3 +793,69 @@ def test_get_product_ownership_and_explicit_demo_override(tmp_path: Path) -> Non
         poll = client_a.get(f"/api/v1/tryon/jobs/{job_id}").json()
     assert poll["mode"] == "demo"
     assert poll["state"] == "ready"
+
+
+def test_ephemeral_vercel_session_hydrates_across_instances(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("VERCEL_ENV", "production")
+
+    db_a = tmp_path / "instance_a.db"
+    db_b = tmp_path / "instance_b.db"
+
+    from app.core.config import Settings
+    from app.main import create_app
+
+    app_a = create_app(
+        Settings(
+            database_url=f"sqlite:///{db_a}",
+            temp_storage_dir=str(tmp_path / "tmp_a"),
+            cookie_secure=False,
+        )
+    )
+    app_b = create_app(
+        Settings(
+            database_url=f"sqlite:///{db_b}",
+            temp_storage_dir=str(tmp_path / "tmp_b"),
+            cookie_secure=False,
+        )
+    )
+
+    client_a = TestClient(app_a)
+    csrf = str(_init_session(client_a)["csrf_token"])
+    reg = client_a.post(
+        "/api/v1/auth/register",
+        headers={"X-CSRF-Token": csrf},
+        json={"email": "vercel-ephem@example.com", "password": "strongpassword123"},
+    )
+    assert reg.status_code == 201
+    reg_body = reg.json()
+    assert reg_body["authenticated"] is True
+    assert reg_body["ephemeral_storage"] is True
+    fresh_csrf = reg_body["csrf_token"]
+
+    # Transfer browser cookies to a completely separate instance (app_b) with empty /tmp DB
+    client_b = TestClient(app_b)
+    for cookie in client_a.cookies.jar:
+        client_b.cookies.set(cookie.name, cookie.value)
+
+    sess_b = client_b.get("/api/v1/session")
+    assert sess_b.status_code == 200
+    assert sess_b.json()["authenticated"] is True
+    assert sess_b.json()["user"]["email"] == "vercel-ephem@example.com"
+
+    # Authenticated GET + CSRF-protected POST work immediately on instance B without 401/403
+    profiles_b = client_b.get("/api/v1/profiles")
+    assert profiles_b.status_code == 200
+    created_b = client_b.post(
+        "/api/v1/profiles",
+        headers={"X-CSRF-Token": fresh_csrf},
+        json={
+            "name": "Me",
+            "unit": "cm",
+            "default_preference": "regular",
+            "measurements": {"chest": 100},
+            "brand_sizes": [],
+        },
+    )
+    assert created_b.status_code == 201
+    assert created_b.json()["name"] == "Me"

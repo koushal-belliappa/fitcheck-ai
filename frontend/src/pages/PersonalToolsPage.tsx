@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { AppShell } from "../components/AppShell";
 import {
@@ -8,7 +8,9 @@ import {
   WishlistBookmarkIcon,
 } from "../components/icons/FitCheckIcons";
 import {
+  V1ApiError,
   v1Api,
+  type BrandSizeEntry,
   type FeedbackArea,
   type FeedbackOutcome,
   type FitPreference,
@@ -18,34 +20,85 @@ import {
   type ShareSummaryResponse,
   type UnitSystem,
 } from "../lib/v1Api";
+import { convertMeasurementInput } from "../lib/workspaceStorage";
+
+const EMPTY_BRAND_ENTRY: BrandSizeEntry = { brand: "", size_label: "" };
 
 export default function PersonalToolsPage() {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+  const [ephemeralStorage, setEphemeralStorage] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [savingProfile, setSavingProfile] = useState(false);
+
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [history, setHistory] = useState<RecommendationResponse[]>([]);
   const [wishlist, setWishlist] = useState<ProductSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
-  // Profile creation state
+  // Profile create / edit state
+  const [editingProfileId, setEditingProfileId] = useState<string | null>(null);
   const [profName, setProfName] = useState("");
   const [profChest, setProfChest] = useState("100");
   const [profUnit, setProfUnit] = useState<UnitSystem>("cm");
+  const canonicalChestCmRef = useRef<number | null>(100);
   const [profPref, setProfPref] = useState<FitPreference>("regular");
-  const [brandName, setBrandName] = useState("Sample Heritage Studio");
-  const [brandSize, setBrandSize] = useState("L");
+  const [brandSizes, setBrandSizes] = useState<BrandSizeEntry[]>([
+    { brand: "Sample Heritage Studio", size_label: "L" },
+  ]);
 
-  // Side-by-side comparison selection
+  // Side-by-side comparison selection & feedback area per recommendation
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [compareDetails, setCompareDetails] = useState<RecommendationResponse[]>([]);
+  const [feedbackAreas, setFeedbackAreas] = useState<Record<string, FeedbackArea>>({});
 
   // Active shares map
   const [shares, setShares] = useState<Record<string, ShareSummaryResponse>>({});
 
-  const loadAll = async () => {
+  const resetPrivateState = useCallback(() => {
+    setProfiles([]);
+    setHistory([]);
+    setWishlist([]);
+    setCompareIds([]);
+    setCompareDetails([]);
+    setShares({});
+    setEditingProfileId(null);
+  }, []);
+
+  const resetProfileForm = useCallback(() => {
+    setEditingProfileId(null);
+    setProfName("");
+    setProfChest("100");
+    setProfUnit("cm");
+    canonicalChestCmRef.current = 100;
+    setProfPref("regular");
+    setBrandSizes([{ brand: "Sample Heritage Studio", size_label: "L" }]);
+  }, []);
+
+  const handleApiError = useCallback(
+    (err: unknown, fallbackMessage: string) => {
+      if (err instanceof V1ApiError && err.status === 401) {
+        setAuthenticated(false);
+        resetPrivateState();
+        setError(null);
+        return;
+      }
+      setError(err instanceof Error ? err.message : fallbackMessage);
+    },
+    [resetPrivateState]
+  );
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    setError(null);
     try {
       const sess = await v1Api.getSession();
+      setEphemeralStorage(Boolean(sess.ephemeral_storage));
       setAuthenticated(sess.authenticated);
-      if (!sess.authenticated) return;
+      if (!sess.authenticated) {
+        resetPrivateState();
+        return;
+      }
       const [p, h, w] = await Promise.all([
         v1Api.listProfiles(),
         v1Api.getHistory(),
@@ -55,55 +108,131 @@ export default function PersonalToolsPage() {
       setHistory(h);
       setWishlist(w);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load account data.");
+      handleApiError(err, "Could not load account data.");
+      setAuthenticated((prev) => (prev === null ? false : prev));
+    } finally {
+      setLoading(false);
     }
-  };
+  }, [handleApiError, resetPrivateState]);
 
   useEffect(() => {
     void loadAll();
-  }, []);
+    const unsub = v1Api.onSessionChange((nextSess) => {
+      setEphemeralStorage(Boolean(nextSess.ephemeral_storage));
+      setAuthenticated(nextSess.authenticated);
+      if (!nextSess.authenticated) {
+        resetPrivateState();
+        setStatusNotice(null);
+        setError(null);
+      } else {
+        void loadAll();
+      }
+    });
+    return unsub;
+  }, [loadAll, resetPrivateState]);
 
-  const handleCreateProfile = async (e: FormEvent) => {
+  const handleProfileChestChange = (nextVal: string) => {
+    setProfChest(nextVal);
+    const num = Number(nextVal);
+    canonicalChestCmRef.current =
+      nextVal.trim() && Number.isFinite(num) && num > 0
+        ? profUnit === "in"
+          ? num * 2.54
+          : num
+        : null;
+  };
+
+  const handleProfileUnitChange = (nextUnit: UnitSystem) => {
+    if (nextUnit === profUnit) return;
+    if (canonicalChestCmRef.current !== null) {
+      const target =
+        nextUnit === "in" ? canonicalChestCmRef.current / 2.54 : canonicalChestCmRef.current;
+      setProfChest(target.toFixed(1).replace(/\.0$/, ""));
+    } else {
+      setProfChest((prev) => convertMeasurementInput(prev, profUnit, nextUnit));
+    }
+    setProfUnit(nextUnit);
+  };
+
+  const handleStartEditProfile = (p: Profile) => {
+    const chestVal = p.measurements.chest ?? (p.unit === "in" ? 39.4 : 100);
+    setEditingProfileId(p.id);
+    setProfName(p.name);
+    setProfChest(String(chestVal));
+    setProfUnit(p.unit);
+    canonicalChestCmRef.current = p.unit === "in" ? chestVal * 2.54 : chestVal;
+    setProfPref(p.default_preference);
+    setBrandSizes(
+      p.brand_sizes.length > 0 ? p.brand_sizes.map((b) => ({ ...b })) : [{ ...EMPTY_BRAND_ENTRY }]
+    );
+    setStatusNotice(null);
+    setError(null);
+  };
+
+  const handleSaveProfile = async (e: FormEvent) => {
     e.preventDefault();
     if (!profName.trim()) return;
     setError(null);
+    setStatusNotice(null);
+    setSavingProfile(true);
+    const chestNum = Number(profChest);
+    const cleanedChest =
+      Number.isFinite(chestNum) && chestNum > 0 ? chestNum : profUnit === "in" ? 39.4 : 100;
+    const cleanedBrands = brandSizes
+      .map((b) => ({ brand: b.brand.trim(), size_label: b.size_label.trim() }))
+      .filter((b) => b.brand && b.size_label);
+
+    const payload = {
+      name: profName.trim(),
+      unit: profUnit,
+      default_preference: profPref,
+      measurements: { chest: cleanedChest },
+      brand_sizes: cleanedBrands,
+    };
+
     try {
-      const created = await v1Api.createProfile({
-        name: profName.trim(),
-        unit: profUnit,
-        default_preference: profPref,
-        measurements: { chest: Number(profChest) || 100 },
-        brand_sizes:
-          brandName.trim() && brandSize.trim()
-            ? [{ brand: brandName.trim(), size_label: brandSize.trim() }]
-            : [],
-      });
-      setProfiles((prev) => [...prev, created]);
-      setProfName("");
+      if (editingProfileId) {
+        const updated = await v1Api.updateProfile(editingProfileId, payload);
+        setProfiles((prev) => prev.map((p) => (p.id === editingProfileId ? updated : p)));
+        setStatusNotice(`Updated profile "${updated.name}".`);
+      } else {
+        const created = await v1Api.createProfile(payload);
+        setProfiles((prev) => [...prev, created]);
+        setStatusNotice(`Saved profile "${created.name}".`);
+      }
+      resetProfileForm();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create profile.");
+      handleApiError(
+        err,
+        editingProfileId ? "Could not update profile." : "Could not create profile."
+      );
+    } finally {
+      setSavingProfile(false);
     }
   };
 
   const handleDeleteProfile = async (id: string) => {
+    setError(null);
+    setStatusNotice(null);
     try {
       await v1Api.deleteProfile(id);
       setProfiles((prev) => prev.filter((p) => p.id !== id));
+      if (editingProfileId === id) {
+        resetProfileForm();
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not delete profile.");
+      handleApiError(err, "Could not delete profile.");
     }
   };
 
-  const handleFeedback = async (
-    recId: string,
-    outcome: FeedbackOutcome,
-    area: FeedbackArea = "chest"
-  ) => {
+  const handleFeedback = async (recId: string, outcome: FeedbackOutcome) => {
+    setError(null);
+    const area: FeedbackArea = feedbackAreas[recId] ?? "chest";
     try {
       const updated = await v1Api.saveRecommendationFeedback(recId, { outcome, area });
       setHistory((prev) => prev.map((r) => (r.id === recId ? updated : r)));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save feedback.");
+      handleApiError(err, "Could not save feedback.");
     }
   };
 
@@ -117,7 +246,7 @@ export default function PersonalToolsPage() {
         const fetched = await Promise.all(next.map((id) => v1Api.getRecommendation(id)));
         setCompareDetails(fetched);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Could not load comparison.");
+        handleApiError(err, "Could not load comparison.");
       }
     } else {
       setCompareDetails([]);
@@ -125,15 +254,17 @@ export default function PersonalToolsPage() {
   };
 
   const handleCreateShare = async (recId: string) => {
+    setError(null);
     try {
       const created = await v1Api.createShare(recId);
       setShares((prev) => ({ ...prev, [recId]: created }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create share link.");
+      handleApiError(err, "Could not create share link.");
     }
   };
 
   const handleRevokeShare = async (recId: string, token: string) => {
+    setError(null);
     try {
       await v1Api.revokeShare(token);
       setShares((prev) => {
@@ -142,21 +273,41 @@ export default function PersonalToolsPage() {
         return copy;
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not revoke share link.");
+      handleApiError(err, "Could not revoke share link.");
     }
   };
 
   return (
     <AppShell>
-      <div className="mb-6">
-        <h1 className="font-display text-[36px] font-bold text-[var(--ink)] sm:text-[42px]">
-          Personal Fit Tools
-        </h1>
-        <p className="text-[15px] text-[var(--muted)]">
-          Manage saved profiles, brand size memory, side-by-side comparisons, wishlist, fit
-          feedback, and share links.
-        </p>
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-[36px] font-bold text-[var(--ink)] sm:text-[42px]">
+            Personal Fit Tools
+          </h1>
+          <p className="text-[15px] text-[var(--muted)]">
+            Manage saved profiles, brand size memory, side-by-side comparisons, wishlist, fit
+            feedback, and share links.
+          </p>
+        </div>
+        <Link
+          to="/privacy"
+          className="inline-flex min-h-[40px] items-center rounded-[10px] border border-[var(--line)] bg-[var(--surface)] px-3.5 text-[13px] font-semibold text-[var(--ink)] hover:bg-[var(--mist)]"
+        >
+          Privacy Center (export &amp; delete)
+        </Link>
       </div>
+
+      {ephemeralStorage && (
+        <div
+          role="note"
+          className="mb-5 rounded-[12px] border border-[var(--line)] bg-[var(--warn-bg)] px-4 py-3 text-[13px] text-[var(--warn-text)]"
+        >
+          Running on temporary serverless SQLite storage (no external database configured). Saved
+          profiles, wishlist items, and fit history are synced locally in this browser for
+          continuity; connect Postgres (<code className="font-mono">DATABASE_URL</code>) for
+          cross-device persistence.
+        </div>
+      )}
 
       {error && (
         <div
@@ -177,7 +328,23 @@ export default function PersonalToolsPage() {
         </div>
       )}
 
-      {authenticated === false ? (
+      {statusNotice && (
+        <div
+          role="status"
+          className="mb-5 rounded-[12px] border border-[var(--forest)]/30 bg-[var(--mist)] px-4 py-3 text-[14px] font-semibold text-[var(--forest)]"
+        >
+          {statusNotice}
+        </div>
+      )}
+
+      {loading && authenticated === null ? (
+        <div
+          role="status"
+          className="rounded-[18px] border border-[var(--line)] bg-[var(--surface)] p-6 text-[15px] text-[var(--muted)] shadow-[var(--card-shadow)]"
+        >
+          Loading your personal fit tools…
+        </div>
+      ) : !authenticated ? (
         <div className="rounded-[18px] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--card-shadow)]">
           <div className="inline-flex h-10 w-10 items-center justify-center rounded-[10px] bg-[var(--mist)] text-[var(--forest)]">
             <FitProfileIcon size={22} />
@@ -209,99 +376,154 @@ export default function PersonalToolsPage() {
             aria-labelledby="profiles-heading"
             className="rounded-[16px] border border-[var(--line)] bg-[var(--surface)] p-5 shadow-[var(--card-shadow)]"
           >
-            <h2
-              id="profiles-heading"
-              className="font-display inline-flex items-center gap-2 text-[26px] font-bold"
-            >
-              <FitProfileIcon size={22} className="text-[var(--forest)]" />
-              <span>Saved Profiles &amp; Brand Memory</span>
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2
+                id="profiles-heading"
+                className="font-display inline-flex items-center gap-2 text-[26px] font-bold"
+              >
+                <FitProfileIcon size={22} className="text-[var(--forest)]" />
+                <span>Saved Profiles &amp; Brand Memory</span>
+              </h2>
+              {editingProfileId && (
+                <button
+                  type="button"
+                  onClick={resetProfileForm}
+                  className="inline-flex min-h-[36px] cursor-pointer items-center rounded-[8px] border border-[var(--line)] px-3 text-[12px] font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+                >
+                  Cancel edit
+                </button>
+              )}
+            </div>
 
             <form
-              onSubmit={handleCreateProfile}
-              className="mt-4 grid gap-3 rounded-[12px] border border-[var(--line)] bg-[var(--paper)] p-4 lg:grid-cols-3"
+              onSubmit={handleSaveProfile}
+              className="mt-4 space-y-3 rounded-[12px] border border-[var(--line)] bg-[var(--paper)] p-4"
             >
-              <div className="min-w-0">
-                <label
-                  htmlFor="prof-name"
-                  className="block text-[12px] font-bold uppercase text-[var(--muted)]"
-                >
-                  Profile name
-                </label>
-                <input
-                  id="prof-name"
-                  required
-                  value={profName}
-                  onChange={(e) => setProfName(e.target.value)}
-                  placeholder="e.g. Me"
-                  className="mt-1 h-[44px] w-full min-w-0 rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[14px]"
-                />
-              </div>
-              <div className="min-w-0">
-                <label
-                  htmlFor="prof-chest"
-                  className="block text-[12px] font-bold uppercase text-[var(--muted)]"
-                >
-                  Chest ({profUnit})
-                </label>
-                <div className="mt-1 flex flex-wrap gap-2">
+              <div className="grid gap-3 lg:grid-cols-2">
+                <div className="min-w-0">
+                  <label
+                    htmlFor="prof-name"
+                    className="block text-[12px] font-bold uppercase text-[var(--muted)]"
+                  >
+                    Profile name
+                  </label>
                   <input
-                    id="prof-chest"
-                    type="number"
-                    value={profChest}
-                    onChange={(e) => setProfChest(e.target.value)}
-                    className="tabular-nums h-[44px] min-w-[76px] flex-1 rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[14px]"
+                    id="prof-name"
+                    required
+                    value={profName}
+                    onChange={(e) => setProfName(e.target.value)}
+                    placeholder="e.g. Me"
+                    className="mt-1 h-[44px] w-full min-w-0 rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[14px]"
                   />
-                  <select
-                    aria-label="Profile unit"
-                    value={profUnit}
-                    onChange={(e) => setProfUnit(e.target.value as UnitSystem)}
-                    className="h-[44px] rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-2 text-[14px]"
+                </div>
+                <div className="min-w-0">
+                  <label
+                    htmlFor="prof-chest"
+                    className="block text-[12px] font-bold uppercase text-[var(--muted)]"
                   >
-                    <option value="cm">cm</option>
-                    <option value="in">in</option>
-                  </select>
-                  <select
-                    aria-label="Default preference"
-                    value={profPref}
-                    onChange={(e) => setProfPref(e.target.value as FitPreference)}
-                    className="h-[44px] rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-2 text-[14px]"
-                  >
-                    <option value="snug">Snug</option>
-                    <option value="regular">Regular</option>
-                    <option value="relaxed">Relaxed</option>
-                  </select>
+                    Chest ({profUnit})
+                  </label>
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    <input
+                      id="prof-chest"
+                      type="number"
+                      step="0.1"
+                      min={profUnit === "cm" ? 50 : 20}
+                      max={profUnit === "cm" ? 180 : 72}
+                      value={profChest}
+                      onChange={(e) => handleProfileChestChange(e.target.value)}
+                      className="tabular-nums h-[44px] min-w-[76px] flex-1 rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[14px]"
+                    />
+                    <select
+                      aria-label="Profile unit"
+                      value={profUnit}
+                      onChange={(e) => handleProfileUnitChange(e.target.value as UnitSystem)}
+                      className="h-[44px] rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-2 text-[14px]"
+                    >
+                      <option value="cm">cm</option>
+                      <option value="in">in</option>
+                    </select>
+                    <select
+                      aria-label="Default preference"
+                      value={profPref}
+                      onChange={(e) => setProfPref(e.target.value as FitPreference)}
+                      className="h-[44px] rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-2 text-[14px]"
+                    >
+                      <option value="snug">Snug</option>
+                      <option value="regular">Regular</option>
+                      <option value="relaxed">Relaxed</option>
+                    </select>
+                  </div>
                 </div>
               </div>
-              <div className="min-w-0">
-                <label
-                  htmlFor="prof-brand"
-                  className="block text-[12px] font-bold uppercase text-[var(--muted)]"
-                >
-                  Known brand size
-                </label>
-                <div className="mt-1 flex flex-wrap gap-2">
-                  <input
-                    id="prof-brand"
-                    value={brandName}
-                    onChange={(e) => setBrandName(e.target.value)}
-                    placeholder="Brand"
-                    className="h-[44px] min-w-[100px] flex-1 rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[13px]"
-                  />
-                  <input
-                    aria-label="Known size label"
-                    value={brandSize}
-                    onChange={(e) => setBrandSize(e.target.value)}
-                    placeholder="L"
-                    className="h-[44px] w-14 shrink-0 rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-2 text-center font-bold"
-                  />
+
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12px] font-bold uppercase text-[var(--muted)]">
+                    Known brand sizes
+                  </span>
                   <button
-                    type="submit"
-                    className="h-[44px] shrink-0 cursor-pointer rounded-[10px] bg-[var(--forest)] px-4 text-[13px] font-semibold text-[var(--forest-ink)]"
+                    type="button"
+                    onClick={() => setBrandSizes((prev) => [...prev, { ...EMPTY_BRAND_ENTRY }])}
+                    className="inline-flex min-h-[32px] cursor-pointer items-center rounded-[8px] border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[12px] font-semibold text-[var(--forest)] hover:bg-[var(--mist)]"
                   >
-                    Save
+                    + Add brand
                   </button>
                 </div>
+
+                <div className="mt-2 space-y-2">
+                  {brandSizes.map((entry, idx) => (
+                    <div key={idx} className="flex flex-wrap items-center gap-2">
+                      <input
+                        id={idx === 0 ? "prof-brand" : `prof-brand-${idx}`}
+                        aria-label={idx === 0 ? "Known brand name" : `Known brand ${idx + 1}`}
+                        value={entry.brand}
+                        onChange={(e) =>
+                          setBrandSizes((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, brand: e.target.value } : item
+                            )
+                          )
+                        }
+                        placeholder="Brand name"
+                        className="h-[44px] min-w-[140px] flex-1 rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-3 text-[13px]"
+                      />
+                      <input
+                        aria-label={idx === 0 ? "Known size label" : `Known size label ${idx + 1}`}
+                        value={entry.size_label}
+                        onChange={(e) =>
+                          setBrandSizes((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, size_label: e.target.value } : item
+                            )
+                          )
+                        }
+                        placeholder="M / L"
+                        className="h-[44px] w-20 shrink-0 rounded-[10px] border border-[var(--field-border)] bg-[var(--surface)] px-2 text-center font-bold"
+                      />
+                      {brandSizes.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setBrandSizes((prev) => prev.filter((_, i) => i !== idx))}
+                          aria-label={`Remove brand entry ${idx + 1}`}
+                          className="min-h-[36px] cursor-pointer rounded-[8px] border border-[var(--line)] bg-[var(--surface)] px-2.5 text-[12px] font-semibold text-[var(--muted)]"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap justify-end gap-2 pt-1">
+                <button
+                  type="submit"
+                  disabled={savingProfile}
+                  className="h-[44px] shrink-0 cursor-pointer rounded-[10px] bg-[var(--forest)] px-5 text-[13px] font-semibold text-[var(--forest-ink)] disabled:opacity-60"
+                >
+                  {savingProfile ? "Saving…" : editingProfileId ? "Update profile" : "Save"}
+                </button>
               </div>
             </form>
 
@@ -309,7 +531,7 @@ export default function PersonalToolsPage() {
               {profiles.map((p) => (
                 <div
                   key={p.id}
-                  className="flex items-start justify-between rounded-[12px] border border-[var(--line)] bg-[var(--paper)] p-4"
+                  className="flex flex-col justify-between gap-3 rounded-[12px] border border-[var(--line)] bg-[var(--paper)] p-4 sm:flex-row sm:items-start"
                 >
                   <div>
                     <h3 className="text-[16px] font-bold">{p.name}</h3>
@@ -323,13 +545,28 @@ export default function PersonalToolsPage() {
                       </p>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteProfile(p.id)}
-                    className="inline-flex min-h-[36px] cursor-pointer items-center rounded-[8px] border border-[var(--line)] px-3 text-[12px] font-semibold"
-                  >
-                    Remove
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <Link
+                      to={`/app?profile=${encodeURIComponent(p.id)}`}
+                      className="inline-flex min-h-[36px] items-center rounded-[8px] bg-[var(--mist)] px-3 text-[12px] font-semibold text-[var(--forest)]"
+                    >
+                      Use in Workspace
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => handleStartEditProfile(p)}
+                      className="inline-flex min-h-[36px] cursor-pointer items-center rounded-[8px] border border-[var(--line)] bg-[var(--surface)] px-3 text-[12px] font-semibold"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteProfile(p.id)}
+                      className="inline-flex min-h-[36px] cursor-pointer items-center rounded-[8px] border border-[var(--line)] px-3 text-[12px] font-semibold"
+                    >
+                      Remove
+                    </button>
+                  </div>
                 </div>
               ))}
               {profiles.length === 0 && (
@@ -347,13 +584,25 @@ export default function PersonalToolsPage() {
               aria-labelledby="compare-heading"
               className="rounded-[16px] border border-[var(--forest)]/40 bg-[var(--surface)] p-5 shadow-[var(--card-shadow)]"
             >
-              <h2
-                id="compare-heading"
-                className="font-display inline-flex items-center gap-2 text-[26px] font-bold"
-              >
-                <CompareSizesIcon size={22} active className="text-[var(--forest)]" />
-                <span>Compare sizes — Side-by-Side</span>
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2
+                  id="compare-heading"
+                  className="font-display inline-flex items-center gap-2 text-[26px] font-bold"
+                >
+                  <CompareSizesIcon size={22} active className="text-[var(--forest)]" />
+                  <span>Compare sizes — Side-by-Side</span>
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCompareIds([]);
+                    setCompareDetails([]);
+                  }}
+                  className="inline-flex min-h-[36px] cursor-pointer items-center rounded-[8px] border border-[var(--line)] px-3 text-[12px] font-semibold"
+                >
+                  Clear comparison
+                </button>
+              </div>
               <div className="mt-4 grid gap-4 md:grid-cols-2">
                 {compareDetails.map((rec) => (
                   <div
@@ -402,6 +651,8 @@ export default function PersonalToolsPage() {
               {history.map((rec) => {
                 const activeShare = shares[rec.id];
                 const isComparing = compareIds.includes(rec.id);
+                const selectedArea =
+                  feedbackAreas[rec.id] ?? (rec.feedback_area as FeedbackArea) ?? "chest";
                 return (
                   <div
                     key={rec.id}
@@ -422,6 +673,12 @@ export default function PersonalToolsPage() {
                       </div>
 
                       <div className="flex flex-wrap gap-2">
+                        <Link
+                          to={`/app?rec=${encodeURIComponent(rec.id)}`}
+                          className="inline-flex min-h-[40px] items-center rounded-[10px] border border-[var(--line)] bg-[var(--surface)] px-3 text-[12px] font-semibold text-[var(--ink)] hover:bg-[var(--mist)]"
+                        >
+                          Open in Workspace
+                        </Link>
                         <button
                           type="button"
                           onClick={() => void handleToggleCompare(rec.id)}
@@ -448,9 +705,24 @@ export default function PersonalToolsPage() {
                       </div>
                     </div>
 
-                    {/* "Did it fit?" buttons */}
+                    {/* "Did it fit?" buttons + area */}
                     <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--line)] pt-3 text-[12px]">
                       <span className="font-semibold text-[var(--muted)]">Did it fit?</span>
+                      <select
+                        aria-label={`Fit feedback area for ${rec.product_title}`}
+                        value={selectedArea}
+                        onChange={(e) =>
+                          setFeedbackAreas((prev) => ({
+                            ...prev,
+                            [rec.id]: e.target.value as FeedbackArea,
+                          }))
+                        }
+                        className="h-[36px] rounded-[8px] border border-[var(--field-border)] bg-[var(--surface)] px-2 text-[12px] font-semibold"
+                      >
+                        <option value="chest">Chest</option>
+                        <option value="shoulders">Shoulders</option>
+                        <option value="length">Length</option>
+                      </select>
                       {(
                         [
                           { id: "too_small", label: "Too small" },
@@ -555,11 +827,7 @@ export default function PersonalToolsPage() {
                               prev.filter((x) => x.product_id !== prod.product_id)
                             )
                           )
-                          .catch((err) =>
-                            setError(
-                              err instanceof Error ? err.message : "Could not remove wishlist item."
-                            )
-                          )
+                          .catch((err) => handleApiError(err, "Could not remove wishlist item."))
                       }
                       className="min-h-[38px] cursor-pointer rounded-[10px] border border-[var(--line)] px-3 text-[12px] font-semibold"
                     >
