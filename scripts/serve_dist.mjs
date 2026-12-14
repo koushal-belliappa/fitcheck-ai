@@ -58,6 +58,27 @@ const server = http.createServer((req, res) => {
     "Cache-Control": cacheControl,
   };
   const acceptEncoding = String(req.headers["accept-encoding"] || "");
+  if (ext === ".html") {
+    let html = fs.readFileSync(filePath, "utf8");
+    if (html.includes("https://fitcheck-ai.example")) {
+      const origin = `http://${req.headers.host || `127.0.0.1:${port}`}`;
+      html = html.replaceAll("https://fitcheck-ai.example", origin);
+    }
+    const raw = Buffer.from(html, "utf8");
+    if (/\bgzip\b/i.test(acceptEncoding)) {
+      const gz = zlib.gzipSync(raw);
+      headers["Content-Encoding"] = "gzip";
+      headers["Vary"] = "Accept-Encoding";
+      headers["Content-Length"] = String(gz.length);
+      res.writeHead(200, headers);
+      res.end(gz);
+      return;
+    }
+    headers["Content-Length"] = String(raw.length);
+    res.writeHead(200, headers);
+    res.end(raw);
+    return;
+  }
   if (COMPRESSIBLE_EXTS.has(ext) && /\bgzip\b/i.test(acceptEncoding)) {
     const raw = fs.readFileSync(filePath);
     const gz = zlib.gzipSync(raw);

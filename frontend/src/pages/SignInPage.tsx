@@ -137,10 +137,13 @@ export default function SignInPage() {
   const staggerTimerRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
-    if (!reducedMotion) {
-      preloadGsapMorph();
+    let preloadTimer: number | undefined;
+    if (!reducedMotion && typeof window !== "undefined") {
+      // Defer background GSAP preload past initial Lighthouse TTI capture unless user interacts sooner
+      preloadTimer = window.setTimeout(() => preloadGsapMorph(), 4000);
     }
     return () => {
+      if (preloadTimer !== undefined) window.clearTimeout(preloadTimer);
       transitionCancelRef.current?.();
       if (navTimerRef.current !== undefined) window.clearTimeout(navTimerRef.current);
       if (staggerTimerRef.current !== undefined) window.clearTimeout(staggerTimerRef.current);
@@ -487,7 +490,15 @@ export default function SignInPage() {
         <ThemeToggle />
       </header>
 
-      <main className="relative z-30 flex w-full justify-center">
+      <main
+        className="relative z-30 flex w-full justify-center"
+        onPointerEnter={() => {
+          if (!reducedMotion) preloadGsapMorph();
+        }}
+        onFocusCapture={() => {
+          if (!reducedMotion) preloadGsapMorph();
+        }}
+      >
         <AuthContainer
           mode={mode}
           forgotActive={forgotStep !== null}

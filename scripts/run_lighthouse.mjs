@@ -3,6 +3,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FRONTEND_DIR = path.join(ROOT, "frontend");
@@ -23,6 +24,8 @@ const MIME_TYPES = {
   ".json": "application/json; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
 };
+
+const COMPRESSIBLE_EXTS = new Set([".html", ".js", ".css", ".svg", ".json", ".txt"]);
 
 const CSP_HEADER =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'self';";
@@ -51,14 +54,49 @@ function startStaticServer() {
     const cacheControl =
       rawUrl.startsWith("/assets/") || rawUrl.startsWith("/fonts/")
         ? "public, max-age=31536000, immutable"
-        : "no-cache";
-    res.writeHead(200, {
+        : rawUrl.startsWith("/brand/") || rawUrl === "/theme-init.js"
+          ? "public, max-age=3600"
+          : "no-cache";
+    const headers = {
       "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
       "Cache-Control": cacheControl,
       "Content-Security-Policy": CSP_HEADER,
       "X-Content-Type-Options": "nosniff",
       "X-Frame-Options": "DENY",
-    });
+    };
+    const acceptEncoding = String(req.headers["accept-encoding"] || "");
+    if (ext === ".html") {
+      let html = fs.readFileSync(filePath, "utf8");
+      if (html.includes("https://fitcheck-ai.example")) {
+        const origin = `http://${req.headers.host || `127.0.0.1:${server.address().port}`}`;
+        html = html.replaceAll("https://fitcheck-ai.example", origin);
+      }
+      const raw = Buffer.from(html, "utf8");
+      if (/\bgzip\b/i.test(acceptEncoding)) {
+        const gz = zlib.gzipSync(raw);
+        headers["Content-Encoding"] = "gzip";
+        headers["Vary"] = "Accept-Encoding";
+        headers["Content-Length"] = String(gz.length);
+        res.writeHead(200, headers);
+        res.end(gz);
+        return;
+      }
+      headers["Content-Length"] = String(raw.length);
+      res.writeHead(200, headers);
+      res.end(raw);
+      return;
+    }
+    if (COMPRESSIBLE_EXTS.has(ext) && /\bgzip\b/i.test(acceptEncoding)) {
+      const raw = fs.readFileSync(filePath);
+      const gz = zlib.gzipSync(raw);
+      headers["Content-Encoding"] = "gzip";
+      headers["Vary"] = "Accept-Encoding";
+      headers["Content-Length"] = String(gz.length);
+      res.writeHead(200, headers);
+      res.end(gz);
+      return;
+    }
+    res.writeHead(200, headers);
     fs.createReadStream(filePath).pipe(res);
   });
   return new Promise((resolve) => {

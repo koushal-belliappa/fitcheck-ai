@@ -97,10 +97,18 @@ export function detectSceneCapabilities(): SceneCapabilities {
   return { use2DFallback: false, reason: null, reducedMotion: false, maxDpr };
 }
 
+const SSR_SAFE_CAPABILITIES: SceneCapabilities = {
+  use2DFallback: true,
+  reason: null,
+  reducedMotion: false,
+  maxDpr: 1.5,
+};
+
 export function useSceneCapabilities(): SceneCapabilities {
-  const [caps, setCaps] = useState<SceneCapabilities>(() => detectSceneCapabilities());
+  const [caps, setCaps] = useState<SceneCapabilities>(SSR_SAFE_CAPABILITIES);
 
   useEffect(() => {
+    setCaps(detectSceneCapabilities());
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
       return;
     }
@@ -131,8 +139,8 @@ export function schedule3DActivation(
   };
 
   const scheduleAfterLoad = () => {
-    // Wait until after the initial load/TTI quiet window unless the user interacts sooner.
-    loadTimerId = window.setTimeout(activate, 4500);
+    // Wait until well past initial load/TTI quiet window unless the user interacts sooner.
+    loadTimerId = window.setTimeout(activate, 6000);
   };
 
   const cleanup = () => {

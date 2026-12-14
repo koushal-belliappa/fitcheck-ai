@@ -82,8 +82,49 @@ const jsonLd = {
   ],
 };
 
+function collectRouteModules(manifest, entryKeys) {
+  const seenKeys = new Set();
+  const files = [];
+
+  const visit = (key) => {
+    if (!key || seenKeys.has(key)) return;
+    seenKeys.add(key);
+    const chunk = manifest[key];
+    if (!chunk) return;
+    if (Array.isArray(chunk.imports)) {
+      for (const dep of chunk.imports) {
+        visit(dep);
+      }
+    }
+    if (chunk.file && chunk.file.endsWith(".js") && !files.includes(chunk.file)) {
+      files.push(chunk.file);
+    }
+  };
+
+  for (const key of entryKeys) {
+    visit(key);
+  }
+  return files;
+}
+
+const manifestPath = path.join(DIST_DIR, ".vite", "manifest.json");
+const manifest = fs.existsSync(manifestPath)
+  ? JSON.parse(fs.readFileSync(manifestPath, "utf8"))
+  : null;
+
+const landingPreloads = manifest
+  ? collectRouteModules(manifest, ["index.html", "src/pages/FrontPage.tsx"])
+      .map((file) => `    <link rel="modulepreload" crossorigin href="/${file}" />`)
+      .join("\n")
+  : "";
+const signInPreloads = manifest
+  ? collectRouteModules(manifest, ["index.html", "src/pages/SignInPage.tsx"])
+      .map((file) => `    <link rel="modulepreload" crossorigin href="/${file}" />`)
+      .join("\n")
+  : "";
+
 let template = fs.readFileSync(path.join(DIST_DIR, "index.html"), "utf8");
-// Move module entry before the synchronous theme-init script, and inline the Vite stylesheet on prerendered routes so first paint avoids a blocking CSS round-trip.
+// Keep the module script in index.html; on prerendered routes place theme-init and modulepreload hints BEFORE the inlined CSS so browser starts fetching theme-init, fonts, and route modules in the initial packet.
 const themeScriptTag = '    <script src="/theme-init.js"></script>\n';
 if (template.includes(themeScriptTag)) {
   template = template
@@ -91,7 +132,17 @@ if (template.includes(themeScriptTag)) {
     .replace("  </head>", `${themeScriptTag}  </head>`);
 }
 
-let prerenderTemplate = template;
+let prerenderTemplate = fs.readFileSync(path.join(DIST_DIR, "index.html"), "utf8");
+// Move the main module script to the end of <body> on prerendered routes so JS download doesn't contend with fonts and theme-init before first paint.
+const moduleScriptMatch = prerenderTemplate.match(
+  /[ \t]*<script type="module"[^>]*src="\/assets\/[^"]+\.js"[^>]*><\/script>\r?\n?/
+);
+if (moduleScriptMatch) {
+  prerenderTemplate = prerenderTemplate
+    .replace(moduleScriptMatch[0], "")
+    .replace("  </body>", `${moduleScriptMatch[0]}  </body>`);
+}
+
 const cssMatch = prerenderTemplate.match(
   /<link rel="stylesheet"[^>]*href="(\/assets\/[^"]+\.css)"[^>]*>/
 );
@@ -104,26 +155,36 @@ if (cssMatch) {
   }
 }
 
-// Move the main module script to the end of <body> on prerendered routes so JS download doesn't contend with fonts and theme-init before first paint.
-const moduleScriptMatch = prerenderTemplate.match(
-  /[ \t]*<script type="module"[^>]*src="\/assets\/[^"]+\.js"[^>]*><\/script>\r?\n?/
-);
-if (moduleScriptMatch) {
-  prerenderTemplate = prerenderTemplate
-    .replace(moduleScriptMatch[0], "")
-    .replace("  </body>", `${moduleScriptMatch[0]}  </body>`);
-}
+const injectBeforeStyle = (html, tags) => {
+  if (!tags) return html;
+  const styleIdx = html.indexOf("<style>");
+  if (styleIdx !== -1) {
+    return `${html.slice(0, styleIdx)}${tags}\n    ${html.slice(styleIdx)}`;
+  }
+  return html.replace("  </head>", `${tags}\n  </head>`);
+};
 
 const landingHeadTags =
   `    <link rel="canonical" href="${CANONICAL_ORIGIN}/" />\n` +
   `    <script type="application/ld+json">${JSON.stringify(jsonLd)}</script>\n  </head>`;
 
-const landingHtml = prerenderTemplate
+const landingHtml = injectBeforeStyle(prerenderTemplate, landingPreloads)
   .replace("  </head>", landingHeadTags)
   .replace('<div id="root"></div>', `<div id="root" data-prerendered="/">${appHtml}</div>`);
 
+// On /signin, swap landing hero font preloads for Inter fonts actually used on the auth card.
+const signInFontTemplate = injectBeforeStyle(prerenderTemplate, signInPreloads)
+  .replace(
+    /[ \t]*<link[^>]*href="\/fonts\/barlow-condensed-700\.woff2"[^>]*\/>\r?\n?/,
+    '    <link rel="preload" href="/fonts/inter-400.woff2" as="font" type="font/woff2" crossorigin />\n'
+  )
+  .replace(
+    /[ \t]*<link[^>]*href="\/fonts\/dm-sans-400\.woff2"[^>]*\/>\r?\n?/,
+    '    <link rel="preload" href="/fonts/inter-600.woff2" as="font" type="font/woff2" crossorigin />\n'
+  );
+
 const signInHeadTags = `    <link rel="canonical" href="${CANONICAL_ORIGIN}/signin" />\n  </head>`;
-const signInPageHtml = prerenderTemplate
+const signInPageHtml = signInFontTemplate
   .replace("  </head>", signInHeadTags)
   .replace(
     '<div id="root"></div>',
@@ -131,8 +192,8 @@ const signInPageHtml = prerenderTemplate
   );
 
 fs.writeFileSync(path.join(DIST_DIR, "index.html"), template, "utf8");
-
 fs.writeFileSync(path.join(DIST_DIR, "landing.html"), landingHtml, "utf8");
 fs.writeFileSync(path.join(DIST_DIR, "signin.html"), signInPageHtml, "utf8");
+fs.rmSync(path.join(DIST_DIR, ".vite"), { recursive: true, force: true });
 fs.rmSync(SSR_DIR, { recursive: true, force: true });
 console.log("Prerendered / -> landing.html and /signin -> signin.html.");

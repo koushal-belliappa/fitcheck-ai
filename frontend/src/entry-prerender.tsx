@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { renderToString } from "react-dom/server";
 import { StaticRouter } from "react-router-dom";
+import { AppRoutes } from "./App";
 import { ThemeProvider } from "./lib/theme";
 import FrontPage from "./pages/FrontPage";
 import SignInPage from "./pages/SignInPage";
@@ -10,7 +11,7 @@ export function renderLandingHtml(): string {
     <StrictMode>
       <ThemeProvider>
         <StaticRouter location="/">
-          <FrontPage />
+          <AppRoutes resolvedFront={FrontPage} resolvedSignIn={SignInPage} />
         </StaticRouter>
       </ThemeProvider>
     </StrictMode>
@@ -22,7 +23,7 @@ export function renderSignInHtml(): string {
     <StrictMode>
       <ThemeProvider>
         <StaticRouter location="/signin">
-          <SignInPage />
+          <AppRoutes resolvedFront={FrontPage} resolvedSignIn={SignInPage} />
         </StaticRouter>
       </ThemeProvider>
     </StrictMode>

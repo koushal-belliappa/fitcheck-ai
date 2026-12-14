@@ -1,9 +1,12 @@
-import { Suspense, lazy } from "react";
+import { Suspense, lazy, type ComponentType } from "react";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { ThemeProvider } from "./lib/theme";
 
-const FrontPage = lazy(() => import("./pages/FrontPage"));
-const SignInPage = lazy(() => import("./pages/SignInPage"));
+export const loadFrontPage = () => import("./pages/FrontPage");
+export const loadSignInPage = () => import("./pages/SignInPage");
+
+const LazyFrontPage = lazy(loadFrontPage);
+const LazySignInPage = lazy(loadSignInPage);
 const AppRoutesWithQuery = lazy(() => import("./pages/LazyQueryRoutes"));
 
 function RouteFallback() {
@@ -14,18 +17,53 @@ function RouteFallback() {
   );
 }
 
-export function App() {
+export interface AppRoutesProps {
+  resolvedFront?: ComponentType;
+  resolvedSignIn?: ComponentType;
+}
+
+export function AppRoutes({
+  resolvedFront: FrontComp,
+  resolvedSignIn: SignInComp,
+}: AppRoutesProps = {}) {
+  const frontElement = FrontComp ? (
+    <FrontComp />
+  ) : (
+    <Suspense fallback={<RouteFallback />}>
+      <LazyFrontPage />
+    </Suspense>
+  );
+
+  const signInElement = SignInComp ? (
+    <SignInComp />
+  ) : (
+    <Suspense fallback={<RouteFallback />}>
+      <LazySignInPage />
+    </Suspense>
+  );
+
+  return (
+    <Routes>
+      <Route path="/" element={frontElement} />
+      <Route path="/signin" element={signInElement} />
+      <Route path="/login" element={signInElement} />
+      <Route
+        path="/*"
+        element={
+          <Suspense fallback={<RouteFallback />}>
+            <AppRoutesWithQuery />
+          </Suspense>
+        }
+      />
+    </Routes>
+  );
+}
+
+export function App(props: AppRoutesProps) {
   return (
     <ThemeProvider>
       <BrowserRouter>
-        <Suspense fallback={<RouteFallback />}>
-          <Routes>
-            <Route path="/" element={<FrontPage />} />
-            <Route path="/signin" element={<SignInPage />} />
-            <Route path="/login" element={<SignInPage />} />
-            <Route path="/*" element={<AppRoutesWithQuery />} />
-          </Routes>
-        </Suspense>
+        <AppRoutes {...props} />
       </BrowserRouter>
     </ThemeProvider>
   );
