@@ -24,7 +24,7 @@ export interface LoginFormProps {
   savedHint: SavedLoginHint | null;
   onUseSavedHint: (hint: SavedLoginHint) => void;
   onClearSavedHint: () => void;
-  googleMode: "oauth" | "demo" | "disabled";
+  googleMode: "oauth" | "demo" | "unconfigured" | "disabled";
   onContinueGoogle: () => void;
   submitState: "idle" | "submitting" | "confirmed";
   guestLoading: boolean;

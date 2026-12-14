@@ -21,7 +21,7 @@ class SessionResponse(BaseModel):
     user: UserSummary
     csrf_token: str
     ephemeral_storage: bool = False
-    google_signin_mode: Literal["oauth", "demo", "disabled"] = "disabled"
+    google_signin_mode: Literal["oauth", "demo", "unconfigured", "disabled"] = "disabled"
     google_client_configured: bool = False
     profile_incomplete: bool = False
 

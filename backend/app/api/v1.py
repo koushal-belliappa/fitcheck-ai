@@ -572,11 +572,44 @@ def _user_has_password(user: UserRow) -> bool:
 
 def _google_signin_mode(
     settings: Settings | None,
-) -> tuple[Literal["oauth", "demo", "disabled"], bool]:
+) -> tuple[Literal["oauth", "demo", "unconfigured", "disabled"], bool]:
     if settings is None or not settings.feature_google_signin:
         return "disabled", False
     configured = bool(settings.google_client_id and settings.google_client_secret)
-    return ("oauth", True) if configured else ("demo", False)
+    if configured:
+        return "oauth", True
+    if settings.app_env.lower() == "production":
+        return "unconfigured", False
+    return "demo", False
+
+
+def _resolve_google_redirect_uri(request: Request, settings: Settings) -> str:
+    if settings.google_redirect_uri:
+        return settings.google_redirect_uri
+    proto = (
+        (request.headers.get("x-forwarded-proto") or request.url.scheme or "https")
+        .split(",")[0]
+        .strip()
+        .lower()
+    )
+    host = (
+        (
+            request.headers.get("x-forwarded-host")
+            or request.headers.get("host")
+            or request.url.netloc
+        )
+        .split(",")[0]
+        .strip()
+    )
+    if host:
+        lower_host = host.lower()
+        if lower_host.endswith(".vercel.app") or (
+            settings.app_env.lower() == "production"
+            and not lower_host.startswith(("localhost", "127.0.0.1"))
+        ):
+            proto = "https"
+        return f"{proto}://{host}/api/v1/auth/google/callback"
+    return str(request.url_for("google_oauth_callback"))
 
 
 def _normalize_username(raw: str) -> str:
@@ -1703,7 +1736,7 @@ def google_oauth_start(
 
     state = secrets.token_urlsafe(24)
     safe_return = _safe_return_path(return_to)
-    redirect_uri = settings.google_redirect_uri or str(request.url_for("google_oauth_callback"))
+    redirect_uri = _resolve_google_redirect_uri(request, settings)
     params = urlencode(
         {
             "client_id": settings.google_client_id,
@@ -1712,6 +1745,8 @@ def google_oauth_start(
             "scope": "openid email profile",
             "state": state,
             "prompt": "select_account",
+            "access_type": "online",
+            "include_granted_scopes": "true",
         }
     )
     resp = RedirectResponse(
@@ -1780,9 +1815,7 @@ def google_oauth_callback(
         return _google_error_redirect(safe_return, "unconfigured")
 
     redirect_uri = str(
-        claims.get("redirect_uri")
-        or settings.google_redirect_uri
-        or request.url_for("google_oauth_callback")
+        claims.get("redirect_uri") or _resolve_google_redirect_uri(request, settings)
     )
     try:
         with httpx.Client(timeout=8.0) as client:

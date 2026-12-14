@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import App from "../App";
+import { externalAuthRedirect } from "../lib/savedCredentials";
 import { ThemeProvider } from "../lib/theme";
 import { createV1Client, v1Api } from "../lib/v1Api";
 import SignInPage from "./SignInPage";
@@ -220,6 +221,50 @@ describe("SignInPage — Liquid Morphing Blue-and-White Auth Experience", () => 
       expect(s.user.username).toBe("google_sam");
       expect(s.user.date_of_birth).toBe("1997-02-14");
     });
+  });
+
+  it("shows explicit Google OAuth setup guidance when unconfigured and launches OAuth when configured", async () => {
+    const getSessSpy = vi.spyOn(v1Api, "getSession").mockResolvedValue({
+      authenticated: false,
+      user: { id: "sess-g", email: null, display_name: "Guest", is_guest: true },
+      csrf_token: "csrf-g",
+      google_signin_mode: "unconfigured",
+      google_client_configured: false,
+    });
+
+    renderSignIn(true);
+    const googleBtn = await screen.findByRole("button", { name: "Continue with Google" });
+    await waitFor(() => {
+      expect(getSessSpy).toHaveBeenCalledTimes(1);
+    });
+    fireEvent.click(googleBtn);
+    expect(
+      await screen.findByRole("heading", { name: "Connect your Google OAuth app" })
+    ).toBeInTheDocument();
+    expect(screen.getByText(/\/api\/v1\/auth\/google\/callback/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Continue as demo Google user" })).toBeNull();
+
+    cleanup();
+    getSessSpy.mockResolvedValue({
+      authenticated: false,
+      user: { id: "sess-g2", email: null, display_name: "Guest", is_guest: true },
+      csrf_token: "csrf-g2",
+      google_signin_mode: "oauth",
+      google_client_configured: true,
+    });
+    const startSpy = vi.spyOn(v1Api, "getGoogleStartUrl");
+    const assignSpy = vi.spyOn(externalAuthRedirect, "assign").mockImplementation(() => {});
+
+    renderSignIn(true);
+    const oauthBtn = await screen.findByRole("button", { name: "Continue with Google" });
+    await waitFor(() => {
+      expect(getSessSpy).toHaveBeenCalledTimes(2);
+    });
+    fireEvent.click(oauthBtn);
+    expect(startSpy).toHaveBeenCalledWith("/signin?next=%2Fapp");
+    expect(assignSpy).toHaveBeenCalledWith(
+      expect.stringContaining("/api/v1/auth/google/start?return_to=")
+    );
   });
 
   it("validates phone step, handles guest error, and supports forgot-password OTP reset", async () => {

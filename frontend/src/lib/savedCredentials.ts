@@ -104,6 +104,12 @@ export async function storeBrowserPasswordCredential(input: {
   return false;
 }
 
+export const externalAuthRedirect = {
+  assign(url: string): void {
+    window.location.assign(url);
+  },
+};
+
 export async function getBrowserPasswordCredential(): Promise<{
   identifier: string;
   password: string;

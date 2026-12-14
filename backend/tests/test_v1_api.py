@@ -1339,9 +1339,20 @@ def test_google_demo_auth_profile_completion_and_set_password(tmp_path: Path) ->
     assert signed_in.status_code == 200
     assert signed_in.json()["user"]["username"] == "samlee"
 
-    # Configured Google OAuth redirects to accounts.google.com
+    # Production without Google credentials reports 'unconfigured' explicitly
+    prod_client, _ = _make_client(
+        tmp_path / "prod_unconf",
+        app_env="production",
+        feature_google_signin=True,
+    )
+    prod_sess = _init_session(prod_client)
+    assert prod_sess["google_signin_mode"] == "unconfigured"
+    assert prod_sess["google_client_configured"] is False
+
+    # Configured Google OAuth redirects to accounts.google.com with select_account & HTTPS proxy URI
     oauth_client, _ = _make_client(
         tmp_path / "oauth_cfg",
+        app_env="production",
         feature_google_signin=True,
         google_client_id="client-id.apps.googleusercontent.com",
         google_client_secret="client-secret-value",
@@ -1349,6 +1360,16 @@ def test_google_demo_auth_profile_completion_and_set_password(tmp_path: Path) ->
     oauth_sess = _init_session(oauth_client)
     assert oauth_sess["google_signin_mode"] == "oauth"
     assert oauth_sess["google_client_configured"] is True
-    start = oauth_client.get("/api/v1/auth/google/start?return_to=/app", follow_redirects=False)
+    start = oauth_client.get(
+        "/api/v1/auth/google/start?return_to=/app",
+        headers={
+            "x-forwarded-proto": "http",
+            "x-forwarded-host": "fitcheck-ai-tau.vercel.app",
+        },
+        follow_redirects=False,
+    )
     assert start.status_code == 302
-    assert start.headers["location"].startswith("https://accounts.google.com/o/oauth2/v2/auth")
+    loc = start.headers["location"]
+    assert loc.startswith("https://accounts.google.com/o/oauth2/v2/auth")
+    assert "prompt=select_account" in loc
+    assert "https%3A%2F%2Ffitcheck-ai-tau.vercel.app%2Fapi%2Fv1%2Fauth%2Fgoogle%2Fcallback" in loc

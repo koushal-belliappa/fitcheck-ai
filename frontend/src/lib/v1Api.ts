@@ -76,7 +76,7 @@ export interface SessionResponse {
   user: UserSummary;
   csrf_token: string;
   ephemeral_storage?: boolean;
-  google_signin_mode?: "oauth" | "demo" | "disabled";
+  google_signin_mode?: "oauth" | "demo" | "unconfigured" | "disabled";
   google_client_configured?: boolean;
   profile_incomplete?: boolean;
 }

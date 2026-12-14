@@ -79,7 +79,7 @@ components:
           default: false
         google_signin_mode:
           type: string
-          enum: [oauth, demo, disabled]
+          enum: [oauth, demo, unconfigured, disabled]
         google_client_configured:
           type: boolean
         profile_incomplete:

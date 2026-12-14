@@ -37,6 +37,7 @@ import {
 } from "../lib/profileValidation";
 import {
   clearSavedLoginHint,
+  externalAuthRedirect,
   getBrowserPasswordCredential,
   readSavedLoginHint,
   storeBrowserPasswordCredential,
@@ -146,8 +147,8 @@ export default function SignInPage() {
   );
 
   // Google Sign-In state
-  const [googleMode, setGoogleMode] = useState<"oauth" | "demo" | "disabled">(() =>
-    clientEnv.enableGoogleSignIn ? "demo" : "disabled"
+  const [googleMode, setGoogleMode] = useState<"oauth" | "demo" | "unconfigured" | "disabled">(
+    () => (clientEnv.enableGoogleSignIn ? "demo" : "disabled")
   );
   const [googleDemoOpen, setGoogleDemoOpen] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
@@ -233,6 +234,15 @@ export default function SignInPage() {
           return;
         }
         if (gOk && sess.authenticated) {
+          if (sess.user.email) {
+            const nextHint = writeSavedLoginHint({
+              identifier: sess.user.email,
+              method: "google",
+              displayName: sess.user.display_name,
+              hasBrowserCredential: false,
+            });
+            setSavedHint(nextHint);
+          }
           if (sess.profile_incomplete) {
             setSignedInEmail(sess.user.email);
             setCompleteInitialUsername(sess.user.username ?? "");
@@ -555,10 +565,10 @@ export default function SignInPage() {
     setStatusMessage(null);
     if (googleMode === "oauth") {
       const nextTarget = `/signin?next=${encodeURIComponent(returnTo)}`;
-      window.location.assign(v1Api.getGoogleStartUrl(nextTarget));
+      externalAuthRedirect.assign(v1Api.getGoogleStartUrl(nextTarget));
       return;
     }
-    if (googleMode === "demo") {
+    if (googleMode === "demo" || googleMode === "unconfigured") {
       setGoogleDemoOpen(true);
     }
   };
@@ -824,6 +834,7 @@ export default function SignInPage() {
             ) : googleDemoOpen ? (
               <Suspense fallback={null}>
                 <GoogleDemoForm
+                  mode={googleMode === "unconfigured" ? "unconfigured" : "demo"}
                   busy={googleBusy}
                   serverError={serverError}
                   onSubmit={handleGoogleDemoSubmit}
