@@ -42,7 +42,7 @@ components:
 
     UserSummary:
       type: object
-      required: [id, email, display_name, is_guest]
+      required: [id, display_name, is_guest]
       properties:
         id:
           type: string
@@ -50,8 +50,17 @@ components:
           type: [string, "null"]
         phone:
           type: [string, "null"]
+        username:
+          type: [string, "null"]
+        date_of_birth:
+          type: [string, "null"]
         display_name:
           type: string
+        auth_provider:
+          type: string
+          enum: [password, google]
+        has_password:
+          type: boolean
         is_guest:
           type: boolean
 
@@ -68,6 +77,13 @@ components:
         ephemeral_storage:
           type: boolean
           default: false
+        google_signin_mode:
+          type: string
+          enum: [oauth, demo, disabled]
+        google_client_configured:
+          type: boolean
+        profile_incomplete:
+          type: boolean
 
     AuthCredentialsRequest:
       type: object
@@ -92,8 +108,19 @@ components:
     AuthRegisterRequest:
       type: object
       required: [password]
-      description: Provide email, phone, or both along with a password of at least 8 characters.
+      description: Provide email, phone, or both along with username, date of birth, and a password of at least 8 characters.
       properties:
+        full_name:
+          type: [string, "null"]
+          maxLength: 100
+        username:
+          type: [string, "null"]
+          minLength: 3
+          maxLength: 32
+        date_of_birth:
+          type: [string, "null"]
+          minLength: 10
+          maxLength: 10
         email:
           type: [string, "null"]
           format: email
@@ -183,16 +210,57 @@ components:
 
     ChangePasswordRequest:
       type: object
-      required: [current_password, new_password]
+      required: [new_password]
       properties:
         current_password:
-          type: string
-          minLength: 1
+          type: [string, "null"]
           maxLength: 128
         new_password:
           type: string
           minLength: 8
           maxLength: 128
+
+    UpdateAccountRequest:
+      type: object
+      properties:
+        full_name:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 100
+        username:
+          type: [string, "null"]
+          minLength: 3
+          maxLength: 32
+        date_of_birth:
+          type: [string, "null"]
+          minLength: 10
+          maxLength: 10
+        email:
+          type: [string, "null"]
+          maxLength: 254
+        phone:
+          type: [string, "null"]
+          maxLength: 32
+
+    GoogleDemoAuthRequest:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        full_name:
+          type: [string, "null"]
+          maxLength: 100
+        username:
+          type: [string, "null"]
+          minLength: 3
+          maxLength: 32
+        date_of_birth:
+          type: [string, "null"]
+          minLength: 10
+          maxLength: 10
 
     ChartRow:
       type: object
@@ -857,7 +925,7 @@ paths:
 
   /auth/password/change:
     post:
-      summary: Change password for the currently signed-in account and rotate session cookies
+      summary: Change or set password for the currently signed-in account and rotate session cookies
       security:
         - CsrfHeader: []
       requestBody:
@@ -869,6 +937,79 @@ paths:
       responses:
         "200":
           description: Password changed and session rotated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionResponse"
+
+  /account:
+    patch:
+      summary: Update account profile details (username, date of birth, display name, email, phone)
+      security:
+        - CsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateAccountRequest"
+      responses:
+        "200":
+          description: Updated session state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionResponse"
+
+  /auth/google/start:
+    get:
+      summary: Initiate Google OAuth 2.0 sign-in redirect when client keys are configured
+      parameters:
+        - name: return_to
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "302":
+          description: Redirect to Google OAuth consent screen
+        "501":
+          description: Google OAuth client keys not configured on this server
+
+  /auth/google/callback:
+    get:
+      summary: Handle Google OAuth 2.0 callback, create/link user, set session cookie, and redirect
+      parameters:
+        - name: code
+          in: query
+          schema:
+            type: string
+        - name: state
+          in: query
+          schema:
+            type: string
+        - name: error
+          in: query
+          schema:
+            type: string
+      responses:
+        "302":
+          description: Redirect back to the app with signed-in session or error state
+
+  /auth/google/demo:
+    post:
+      summary: Demo Google sign-in sandbox when Google OAuth client credentials are not configured
+      security:
+        - CsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GoogleDemoAuthRequest"
+      responses:
+        "200":
+          description: Signed in via demo Google profile
           content:
             application/json:
               schema:

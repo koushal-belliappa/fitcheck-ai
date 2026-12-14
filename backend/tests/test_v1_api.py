@@ -1201,3 +1201,154 @@ def test_real_dress_url_and_local_composite_photo_tryon_with_cleanup(
         assert row.result_data_b64 is None
         assert row.garment_image_url is None
     assert client.get(p2["result_url"]).status_code == 410
+
+
+def test_username_dob_registration_and_account_settings(tmp_path: Path) -> None:
+    client, _ = _make_client(tmp_path)
+    csrf = str(_init_session(client)["csrf_token"])
+
+    too_young = client.post(
+        "/api/v1/auth/register",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "phone": "+15551112222",
+            "username": "@young_user",
+            "date_of_birth": "2020-01-15",
+            "password": "StrongPassword9!",
+        },
+    )
+    assert too_young.status_code == 422
+    assert too_young.json()["error"]["code"] == "INVALID_DOB"
+
+    created = client.post(
+        "/api/v1/auth/register",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "phone": "+1 (555) 111-2222",
+            "username": "@Alex.Style",
+            "date_of_birth": "1998-05-14",
+            "full_name": "Alex Rivera",
+            "password": "StrongPassword9!",
+        },
+    )
+    assert created.status_code == 201
+    created_data = created.json()
+    assert created_data["authenticated"] is True
+    assert created_data["user"]["username"] == "alex.style"
+    assert created_data["user"]["date_of_birth"] == "1998-05-14"
+    assert created_data["user"]["phone"] == "+15551112222"
+    assert created_data["user"]["has_password"] is True
+    assert created_data["profile_incomplete"] is False
+    authed_csrf = str(created_data["csrf_token"])
+
+    # Duplicate username is rejected cleanly
+    client2, _ = _make_client(tmp_path)
+    csrf2 = str(_init_session(client2)["csrf_token"])
+    dup_uname = client2.post(
+        "/api/v1/auth/register",
+        headers={"X-CSRF-Token": csrf2},
+        json={
+            "email": "other@example.com",
+            "username": "alex.style",
+            "date_of_birth": "1996-02-10",
+            "password": "StrongPassword9!",
+        },
+    )
+    assert dup_uname.status_code == 409
+    assert dup_uname.json()["error"]["code"] == "USERNAME_TAKEN"
+
+    # Update username, DOB, email, and display name via PATCH /account
+    patched = client.patch(
+        "/api/v1/account",
+        headers={"X-CSRF-Token": authed_csrf},
+        json={
+            "username": "alex_updated",
+            "date_of_birth": "1997-08-21",
+            "full_name": "Alex R.",
+            "email": "alex.r@example.com",
+        },
+    )
+    assert patched.status_code == 200
+    pdata = patched.json()
+    assert pdata["user"]["username"] == "alex_updated"
+    assert pdata["user"]["date_of_birth"] == "1997-08-21"
+    assert pdata["user"]["display_name"] == "Alex R."
+    assert pdata["user"]["email"] == "alex.r@example.com"
+
+    exported = client.get("/api/v1/privacy/export")
+    assert exported.status_code == 200
+    exp_user = exported.json()["user"]
+    assert exp_user["username"] == "alex_updated"
+    assert exp_user["date_of_birth"] == "1997-08-21"
+    assert exp_user["auth_provider"] == "password"
+
+
+def test_google_demo_auth_profile_completion_and_set_password(tmp_path: Path) -> None:
+    client, _ = _make_client(tmp_path, feature_google_signin=True)
+    init = _init_session(client)
+    assert init["google_signin_mode"] == "demo"
+    assert init["google_client_configured"] is False
+    csrf = str(init["csrf_token"])
+
+    # Unconfigured OAuth start reports explicit 501 rather than silently faking
+    unconf = client.get("/api/v1/auth/google/start")
+    assert unconf.status_code == 501
+    assert unconf.json()["error"]["code"] == "GOOGLE_OAUTH_NOT_CONFIGURED"
+
+    gsign = client.post(
+        "/api/v1/auth/google/demo",
+        headers={"X-CSRF-Token": csrf},
+        json={"email": "google.shopper@example.com", "full_name": "Sam Lee"},
+    )
+    assert gsign.status_code == 200
+    gdata = gsign.json()
+    assert gdata["authenticated"] is True
+    assert gdata["user"]["auth_provider"] == "google"
+    assert gdata["user"]["has_password"] is False
+    assert gdata["profile_incomplete"] is True
+    authed_csrf = str(gdata["csrf_token"])
+
+    completed = client.patch(
+        "/api/v1/account",
+        headers={"X-CSRF-Token": authed_csrf},
+        json={"username": "samlee", "date_of_birth": "1995-11-02"},
+    )
+    assert completed.status_code == 200
+    assert completed.json()["profile_incomplete"] is False
+    assert completed.json()["user"]["username"] == "samlee"
+
+    # Google account can set an initial local password without current_password
+    set_pw = client.post(
+        "/api/v1/auth/password/change",
+        headers={"X-CSRF-Token": authed_csrf},
+        json={"new_password": "LocalPassword9!"},
+    )
+    assert set_pw.status_code == 200
+    assert set_pw.json()["user"]["has_password"] is True
+    rotated_csrf = str(set_pw.json()["csrf_token"])
+
+    logged_out = client.post("/api/v1/auth/logout", headers={"X-CSRF-Token": rotated_csrf})
+    assert logged_out.status_code == 200
+    guest_csrf = str(logged_out.json()["csrf_token"])
+
+    signed_in = client.post(
+        "/api/v1/auth/login",
+        headers={"X-CSRF-Token": guest_csrf},
+        json={"identifier": "google.shopper@example.com", "password": "LocalPassword9!"},
+    )
+    assert signed_in.status_code == 200
+    assert signed_in.json()["user"]["username"] == "samlee"
+
+    # Configured Google OAuth redirects to accounts.google.com
+    oauth_client, _ = _make_client(
+        tmp_path / "oauth_cfg",
+        feature_google_signin=True,
+        google_client_id="client-id.apps.googleusercontent.com",
+        google_client_secret="client-secret-value",
+    )
+    oauth_sess = _init_session(oauth_client)
+    assert oauth_sess["google_signin_mode"] == "oauth"
+    assert oauth_sess["google_client_configured"] is True
+    start = oauth_client.get("/api/v1/auth/google/start?return_to=/app", follow_redirects=False)
+    assert start.status_code == 302
+    assert start.headers["location"].startswith("https://accounts.google.com/o/oauth2/v2/auth")

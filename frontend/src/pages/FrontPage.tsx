@@ -319,10 +319,16 @@ export default function FrontPage() {
               Personal tools
             </Link>
             <Link
-              to="/privacy"
+              to="/settings"
               className="font-medium text-[var(--ink)] hover:text-[var(--forest)]"
             >
-              Privacy
+              Settings
+            </Link>
+            <Link
+              to="/privacy-policy"
+              className="font-medium text-[var(--ink)] hover:text-[var(--forest)]"
+            >
+              Privacy Policy
             </Link>
             <Link to="/terms" className="font-medium text-[var(--ink)] hover:text-[var(--forest)]">
               Terms

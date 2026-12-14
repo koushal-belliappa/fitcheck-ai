@@ -14,6 +14,9 @@ function bindMockApiToSingleton() {
     register: mock.register.bind(mock),
     login: mock.login.bind(mock),
     logout: mock.logout.bind(mock),
+    updateAccount: mock.updateAccount.bind(mock),
+    getGoogleStartUrl: mock.getGoogleStartUrl.bind(mock),
+    googleDemoSignIn: mock.googleDemoSignIn.bind(mock),
     requestPasswordReset: mock.requestPasswordReset.bind(mock),
     verifyResetCode: mock.verifyResetCode.bind(mock),
     resetPassword: mock.resetPassword.bind(mock),
@@ -129,6 +132,8 @@ describe("AppHomePage end-to-end flows", () => {
       expect(regHeading).toBeInTheDocument();
     });
     fireEvent.input(screen.getByLabelText("Full name"), { target: { value: "Shopper Alex" } });
+    fireEvent.input(screen.getByLabelText("Username"), { target: { value: "shopper.alex" } });
+    fireEvent.input(screen.getByLabelText("Date of birth"), { target: { value: "1996-05-12" } });
     fireEvent.input(screen.getByLabelText("Email address"), {
       target: { value: "shopper@example.com" },
     });

@@ -102,6 +102,12 @@ export function FrontHeader() {
             <span>Personal tools</span>
           </Link>
           <Link
+            to="/settings"
+            className="inline-flex min-h-[44px] items-center rounded-[12px] px-3 text-[14px] font-medium text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
+          >
+            Settings
+          </Link>
+          <Link
             to="/signin"
             className="inline-flex min-h-[44px] items-center rounded-[12px] border border-[var(--line)] bg-[var(--surface)] px-4 text-[14px] font-semibold text-[var(--ink)] hover:bg-[var(--mist)]"
           >
@@ -184,6 +190,20 @@ export function FrontHeader() {
             >
               <FitProfileIcon size={19} />
               <span>Personal tools</span>
+            </Link>
+            <Link
+              to="/settings"
+              onClick={() => setMenuOpen(false)}
+              className="inline-flex min-h-[48px] items-center rounded-[12px] px-3 text-[17px] font-medium text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+            >
+              Settings
+            </Link>
+            <Link
+              to="/privacy-policy"
+              onClick={() => setMenuOpen(false)}
+              className="inline-flex min-h-[48px] items-center rounded-[12px] px-3 text-[17px] font-medium text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+            >
+              Privacy Policy
             </Link>
           </nav>
 

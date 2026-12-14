@@ -6,10 +6,12 @@ import json
 import os
 import re
 import secrets
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlencode
 
+import httpx
 from fastapi import (
     APIRouter,
     Depends,
@@ -20,6 +22,7 @@ from fastapi import (
     Response,
     UploadFile,
 )
+from fastapi.responses import RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -72,6 +75,7 @@ from app.schemas.v1 import (
     FeedbackRequest,
     ForgotPasswordRequest,
     ForgotPasswordResponse,
+    GoogleDemoAuthRequest,
     ManualProductRequest,
     ProductSummary,
     ProfileCreateRequest,
@@ -89,6 +93,7 @@ from app.schemas.v1 import (
     TryOnCapabilitiesResponse,
     TryOnJobCreateResponse,
     TryOnJobStatusResponse,
+    UpdateAccountRequest,
     UserSummary,
     VerifyResetCodeRequest,
     VerifyResetCodeResponse,
@@ -104,8 +109,11 @@ router = APIRouter(prefix="/api/v1", tags=["v1"])
 SESSION_COOKIE = "fitcheck_session"
 EPHEMERAL_CTX_COOKIE = "fitcheck_ephemeral_ctx"
 EPHEMERAL_RESET_COOKIE = "fitcheck_ephemeral_reset"
+GOOGLE_OAUTH_COOKIE = "fitcheck_google_oauth"
 CONSENT_VERSION = "2026-12-v1"
 PHONE_CLEAN_RE = re.compile(r"^\+?\d{7,15}$")
+USERNAME_RE = re.compile(r"^[a-z0-9._]{3,32}$")
+DOB_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 # Aligned canonical demo products shared by frontend & backend:
 # Tee A (S 92-96, M 97-101, L 102-106) vs Tee B (XS 92-96, S 97-101, M 102-106)
@@ -241,6 +249,8 @@ def _hash_password(password: str) -> str:
 
 
 def _verify_password(password: str, stored: str) -> bool:
+    if not stored or stored.startswith("!oauth:"):
+        return False
     try:
         scheme, salt_hex, digest_hex = stored.split("$", 2)
         if scheme != "scrypt":
@@ -376,6 +386,14 @@ def _hydrate_ephemeral_session(
         uid = claims.get("uid")
         email = claims.get("email") if isinstance(claims.get("email"), str) else None
         phone = claims.get("phone") if isinstance(claims.get("phone"), str) else None
+        username = claims.get("username") if isinstance(claims.get("username"), str) else None
+        dob = claims.get("date_of_birth") if isinstance(claims.get("date_of_birth"), str) else None
+        auth_provider = (
+            claims.get("auth_provider")
+            if claims.get("auth_provider") in {"password", "google"}
+            else "password"
+        )
+        has_pw = bool(claims.get("has_password", True))
         raw_display = claims.get("display_name")
         if isinstance(raw_display, str) and raw_display.strip():
             display_name = raw_display.strip()
@@ -397,7 +415,10 @@ def _hydrate_ephemeral_session(
                 id=uid,
                 email=email,
                 phone=phone,
-                password_hash="__ephemeral_session_only__",
+                username=username,
+                date_of_birth=dob,
+                auth_provider=auth_provider,
+                password_hash="!oauth:google" if not has_pw else "__ephemeral_session_only__",
                 display_name=display_name,
             )
             db.add(user)
@@ -458,6 +479,10 @@ def _set_cookie(
             "uid": user.id if user else None,
             "email": user.email if user else None,
             "phone": user.phone if user else None,
+            "username": user.username if user else None,
+            "date_of_birth": user.date_of_birth if user else None,
+            "auth_provider": user.auth_provider if user else "password",
+            "has_password": _user_has_password(user) if user else True,
             "display_name": user.display_name if user else None,
             "is_guest": bool(session_row.is_guest),
             "csrf": session_row.csrf_token,
@@ -541,24 +566,99 @@ def _require_auth(sess: SessionRow, db: Session) -> UserRow:
     return user
 
 
+def _user_has_password(user: UserRow) -> bool:
+    return bool(user.password_hash) and not user.password_hash.startswith("!oauth:")
+
+
+def _google_signin_mode(
+    settings: Settings | None,
+) -> tuple[Literal["oauth", "demo", "disabled"], bool]:
+    if settings is None or not settings.feature_google_signin:
+        return "disabled", False
+    configured = bool(settings.google_client_id and settings.google_client_secret)
+    return ("oauth", True) if configured else ("demo", False)
+
+
+def _normalize_username(raw: str) -> str:
+    cleaned = raw.strip().lstrip("@").lower()
+    if not USERNAME_RE.fullmatch(cleaned) or not any(ch.isalnum() for ch in cleaned):
+        raise AppError(
+            code="INVALID_USERNAME",
+            message=(
+                "Username must be 3–32 characters using letters, numbers, dots, or underscores."
+            ),
+            field="username",
+            status_code=422,
+        )
+    return cleaned
+
+
+def _validate_dob(raw: str) -> str:
+    cleaned = raw.strip()
+    if not DOB_RE.fullmatch(cleaned):
+        raise AppError(
+            code="INVALID_DOB",
+            message="Enter your date of birth in YYYY-MM-DD format.",
+            field="date_of_birth",
+            status_code=422,
+        )
+    try:
+        parsed = date.fromisoformat(cleaned)
+    except ValueError as exc:
+        raise AppError(
+            code="INVALID_DOB",
+            message="Enter a valid calendar date for your date of birth.",
+            field="date_of_birth",
+            status_code=422,
+        ) from exc
+    today = _utcnow().date()
+    if parsed < date(1900, 1, 1) or parsed > today:
+        raise AppError(
+            code="INVALID_DOB",
+            message="Enter a valid date of birth.",
+            field="date_of_birth",
+            status_code=422,
+        )
+    age = today.year - parsed.year - ((today.month, today.day) < (parsed.month, parsed.day))
+    if age < 13:
+        raise AppError(
+            code="INVALID_DOB",
+            message="You must be at least 13 years old to use a FitCheck AI account.",
+            field="date_of_birth",
+            status_code=422,
+        )
+    return cleaned
+
+
 def _session_payload(
     sess: SessionRow, db: Session, settings: Settings | None = None
 ) -> SessionResponse:
     ephemeral = _is_ephemeral_runtime(settings) if settings is not None else False
+    google_mode, google_configured = _google_signin_mode(settings)
     if not sess.is_guest and sess.user_id:
         user = db.get(UserRow, sess.user_id)
         if user:
+            provider: Literal["password", "google"] = (
+                "google" if user.auth_provider == "google" else "password"
+            )
             return SessionResponse(
                 authenticated=True,
                 user=UserSummary(
                     id=user.id,
                     email=user.email,
                     phone=user.phone,
+                    username=user.username,
+                    date_of_birth=user.date_of_birth,
                     display_name=user.display_name,
+                    auth_provider=provider,
+                    has_password=_user_has_password(user),
                     is_guest=False,
                 ),
                 csrf_token=sess.csrf_token,
                 ephemeral_storage=ephemeral,
+                google_signin_mode=google_mode,
+                google_client_configured=google_configured,
+                profile_incomplete=not bool(user.username and user.date_of_birth),
             )
     return SessionResponse(
         authenticated=False,
@@ -566,11 +666,18 @@ def _session_payload(
             id=sess.id,
             email=None,
             phone=None,
+            username=None,
+            date_of_birth=None,
             display_name="Guest",
+            auth_provider="password",
+            has_password=False,
             is_guest=True,
         ),
         csrf_token=sess.csrf_token,
         ephemeral_storage=ephemeral,
+        google_signin_mode=google_mode,
+        google_client_configured=google_configured,
+        profile_incomplete=False,
     )
 
 
@@ -889,14 +996,33 @@ def register_account(
                 status_code=409,
             )
 
+    username: str | None = None
+    if body.username and body.username.strip():
+        username = _normalize_username(body.username)
+        if db.scalar(select(UserRow).where(UserRow.username == username)) is not None:
+            raise AppError(
+                code="USERNAME_TAKEN",
+                message="That username is already taken.",
+                field="username",
+                status_code=409,
+            )
+
+    date_of_birth: str | None = None
+    if body.date_of_birth and body.date_of_birth.strip():
+        date_of_birth = _validate_dob(body.date_of_birth)
+
     clean_full_name = sanitize_text(body.full_name or "", max_len=100)
     display_name = clean_full_name or (
-        email.split("@", 1)[0] if email else f"Shopper ••{phone[-4:]}" if phone else "Shopper"
+        username
+        or (email.split("@", 1)[0] if email else f"Shopper ••{phone[-4:]}" if phone else "Shopper")
     )
     user = UserRow(
         id=f"usr-{secrets.token_hex(10)}",
         email=email,
         phone=phone,
+        username=username,
+        date_of_birth=date_of_birth,
+        auth_provider="password",
         password_hash=_hash_password(body.password),
         display_name=display_name,
     )
@@ -1316,33 +1442,42 @@ def change_password(
 ) -> SessionResponse:
     user = _require_auth(sess, db)
     settings = _get_settings(request)
+    has_pw = _user_has_password(user)
 
-    if body.new_password == body.current_password:
-        raise AppError(
-            code="SAME_PASSWORD",
-            message="Choose a new password that differs from your current password.",
-            field="new_password",
-            status_code=422,
-        )
+    if has_pw:
+        if not body.current_password:
+            raise AppError(
+                code="VALIDATION_ERROR",
+                message="Enter your current password.",
+                field="current_password",
+                status_code=422,
+            )
+        if body.new_password == body.current_password:
+            raise AppError(
+                code="SAME_PASSWORD",
+                message="Choose a new password that differs from your current password.",
+                field="new_password",
+                status_code=422,
+            )
 
-    if user.password_hash == "__ephemeral_session_only__":
-        raise AppError(
-            code="EPHEMERAL_REAUTH_REQUIRED",
-            message=(
-                "Could not verify your current password on this temporary serverless instance. "
-                "Use 'Forgot password?' on the sign-in page to set a new password."
-            ),
-            field="current_password",
-            status_code=409,
-        )
+        if user.password_hash == "__ephemeral_session_only__":
+            raise AppError(
+                code="EPHEMERAL_REAUTH_REQUIRED",
+                message=(
+                    "Could not verify your current password on this temporary serverless instance. "
+                    "Use 'Forgot password?' on the sign-in page to set a new password."
+                ),
+                field="current_password",
+                status_code=409,
+            )
 
-    if not _verify_password(body.current_password, user.password_hash):
-        raise AppError(
-            code="INVALID_CREDENTIALS",
-            message="Current password did not match.",
-            field="current_password",
-            status_code=401,
-        )
+        if not _verify_password(body.current_password, user.password_hash):
+            raise AppError(
+                code="INVALID_CREDENTIALS",
+                message="Current password did not match.",
+                field="current_password",
+                status_code=401,
+            )
 
     user.password_hash = _hash_password(body.new_password)
     other_sessions = db.scalars(
@@ -1359,6 +1494,363 @@ def change_password(
     _set_cookie(response, new_sess.id, settings, is_guest=False, session_row=new_sess, user=user)
     log_safe_event("password_changed", route="/api/v1/auth/password/change", outcome="updated")
     return _session_payload(new_sess, db, settings)
+
+
+@router.patch("/account", response_model=SessionResponse)
+def update_account(
+    body: UpdateAccountRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(_get_db),
+    sess: SessionRow = Depends(_require_csrf),
+) -> SessionResponse:
+    user = _require_auth(sess, db)
+    settings = _get_settings(request)
+
+    if body.username is not None:
+        username = _normalize_username(body.username)
+        existing_uname = db.scalar(
+            select(UserRow).where(UserRow.username == username, UserRow.id != user.id)
+        )
+        if existing_uname is not None:
+            raise AppError(
+                code="USERNAME_TAKEN",
+                message="That username is already taken.",
+                field="username",
+                status_code=409,
+            )
+        user.username = username
+
+    if body.date_of_birth is not None:
+        user.date_of_birth = _validate_dob(body.date_of_birth)
+
+    if body.full_name is not None:
+        clean_name = sanitize_text(body.full_name, max_len=100)
+        if not clean_name:
+            raise AppError(
+                code="VALIDATION_ERROR",
+                message="Display name cannot be empty.",
+                field="full_name",
+                status_code=422,
+            )
+        user.display_name = clean_name
+
+    if body.email is not None:
+        raw_email = body.email.strip()
+        if raw_email:
+            norm_email = _normalize_email(raw_email)
+            if norm_email is None:
+                raise AppError(
+                    code="INVALID_EMAIL",
+                    message="Enter a valid email address.",
+                    field="email",
+                    status_code=422,
+                )
+            existing_email = db.scalar(
+                select(UserRow).where(UserRow.email == norm_email, UserRow.id != user.id)
+            )
+            if existing_email is not None:
+                raise AppError(
+                    code="ACCOUNT_EXISTS",
+                    message="Another account already uses this email address.",
+                    field="email",
+                    status_code=409,
+                )
+            user.email = norm_email
+
+    if body.phone is not None:
+        raw_phone = body.phone.strip()
+        if raw_phone:
+            norm_phone = _normalize_phone(raw_phone)
+            if norm_phone is None:
+                raise AppError(
+                    code="INVALID_PHONE",
+                    message="Enter a valid phone number (7–15 digits, optional + country code).",
+                    field="phone",
+                    status_code=422,
+                )
+            existing_phone = db.scalar(
+                select(UserRow).where(UserRow.phone == norm_phone, UserRow.id != user.id)
+            )
+            if existing_phone is not None:
+                raise AppError(
+                    code="ACCOUNT_EXISTS",
+                    message="Another account already uses this phone number.",
+                    field="phone",
+                    status_code=409,
+                )
+            user.phone = norm_phone
+
+    db.commit()
+    db.refresh(user)
+    _set_cookie(
+        response,
+        sess.id,
+        settings,
+        is_guest=False,
+        persistent=True,
+        session_row=sess,
+        user=user,
+    )
+    log_safe_event("account_updated", route="/api/v1/account", outcome="updated")
+    return _session_payload(sess, db, settings)
+
+
+def _complete_google_login(
+    db: Session,
+    sess: SessionRow,
+    settings: Settings,
+    response: Response,
+    *,
+    email: str,
+    full_name: str | None = None,
+    username: str | None = None,
+    date_of_birth: str | None = None,
+) -> SessionResponse:
+    norm_email = _normalize_email(email)
+    if norm_email is None:
+        raise AppError(
+            code="INVALID_EMAIL",
+            message="Enter a valid Google email address.",
+            field="email",
+            status_code=422,
+        )
+
+    user = db.scalar(select(UserRow).where(UserRow.email == norm_email))
+    if user is None:
+        clean_username: str | None = None
+        if username and username.strip():
+            clean_username = _normalize_username(username)
+            if db.scalar(select(UserRow).where(UserRow.username == clean_username)) is not None:
+                raise AppError(
+                    code="USERNAME_TAKEN",
+                    message="That username is already taken.",
+                    field="username",
+                    status_code=409,
+                )
+        clean_dob: str | None = None
+        if date_of_birth and date_of_birth.strip():
+            clean_dob = _validate_dob(date_of_birth)
+        clean_name = sanitize_text(full_name or "", max_len=100)
+        user = UserRow(
+            id=f"usr-{secrets.token_hex(10)}",
+            email=norm_email,
+            phone=None,
+            username=clean_username,
+            date_of_birth=clean_dob,
+            auth_provider="google",
+            password_hash="!oauth:google",
+            display_name=clean_name or norm_email.split("@", 1)[0],
+        )
+        db.add(user)
+        db.commit()
+    else:
+        changed = False
+        if full_name and not user.display_name:
+            user.display_name = sanitize_text(full_name, max_len=100) or user.display_name
+            changed = True
+        if changed:
+            db.commit()
+
+    if sess.is_guest:
+        _migrate_guest_workspace(db, sess.id, user.id)
+
+    new_sess = _create_session_row(db, settings, user_id=user.id, is_guest=False, persistent=True)
+    db.delete(sess)
+    db.commit()
+    _set_cookie(
+        response,
+        new_sess.id,
+        settings,
+        is_guest=False,
+        persistent=True,
+        session_row=new_sess,
+        user=user,
+    )
+    log_safe_event("google_login", route="/api/v1/auth/google", outcome="authenticated")
+    return _session_payload(new_sess, db, settings)
+
+
+def _safe_return_path(raw: str | None, fallback: str = "/signin") -> str:
+    if not raw or not raw.startswith("/") or raw.startswith("//"):
+        return fallback
+    return raw
+
+
+@router.get("/auth/google/start")
+def google_oauth_start(
+    request: Request,
+    return_to: str = "/signin",
+    db: Session = Depends(_get_db),
+) -> Response:
+    settings = _get_settings(request)
+    mode, configured = _google_signin_mode(settings)
+    if mode == "disabled":
+        raise AppError(
+            code="FEATURE_DISABLED",
+            message="Google Sign-In is disabled on this server.",
+            status_code=403,
+        )
+    if not configured or not settings.google_client_id:
+        raise AppError(
+            code="GOOGLE_OAUTH_NOT_CONFIGURED",
+            message=(
+                "Google OAuth credentials are not configured. "
+                "Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET or use demo mode."
+            ),
+            status_code=501,
+        )
+
+    state = secrets.token_urlsafe(24)
+    safe_return = _safe_return_path(return_to)
+    redirect_uri = settings.google_redirect_uri or str(request.url_for("google_oauth_callback"))
+    params = urlencode(
+        {
+            "client_id": settings.google_client_id,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": "openid email profile",
+            "state": state,
+            "prompt": "select_account",
+        }
+    )
+    resp = RedirectResponse(
+        url=f"https://accounts.google.com/o/oauth2/v2/auth?{params}",
+        status_code=302,
+    )
+    _resolve_or_init_session(request, resp, db)
+    oauth_ctx = _sign_ephemeral_claims(
+        {
+            "state": state,
+            "return_to": safe_return,
+            "redirect_uri": redirect_uri,
+            "exp_ts": (_utcnow() + timedelta(minutes=10)).timestamp(),
+        },
+        settings,
+    )
+    resp.set_cookie(
+        key=GOOGLE_OAUTH_COOKIE,
+        value=oauth_ctx,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+        path="/",
+        max_age=600,
+    )
+    return resp
+
+
+def _google_error_redirect(safe_return: str, reason: str) -> RedirectResponse:
+    sep = "&" if "?" in safe_return else "?"
+    resp = RedirectResponse(url=f"{safe_return}{sep}google_error={reason}", status_code=302)
+    resp.delete_cookie(GOOGLE_OAUTH_COOKIE, path="/")
+    return resp
+
+
+@router.get("/auth/google/callback", name="google_oauth_callback")
+def google_oauth_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    db: Session = Depends(_get_db),
+) -> Response:
+    settings = _get_settings(request)
+    raw_ctx = request.cookies.get(GOOGLE_OAUTH_COOKIE)
+    claims = _unsign_ephemeral_claims(raw_ctx, settings) if raw_ctx else None
+    safe_return = _safe_return_path(
+        claims.get("return_to") if isinstance(claims, dict) else None,
+        "/signin",
+    )
+
+    if error or not code or not state or not claims:
+        return _google_error_redirect(safe_return, "cancelled")
+
+    expected_state = claims.get("state")
+    exp_ts = claims.get("exp_ts")
+    if (
+        not isinstance(expected_state, str)
+        or not hmac.compare_digest(expected_state, state)
+        or not isinstance(exp_ts, (int, float))
+        or _utcnow().timestamp() > float(exp_ts)
+    ):
+        return _google_error_redirect(safe_return, "invalid_state")
+
+    if not settings.google_client_id or not settings.google_client_secret:
+        return _google_error_redirect(safe_return, "unconfigured")
+
+    redirect_uri = str(
+        claims.get("redirect_uri")
+        or settings.google_redirect_uri
+        or request.url_for("google_oauth_callback")
+    )
+    try:
+        with httpx.Client(timeout=8.0) as client:
+            tok_res = client.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "code": code,
+                    "client_id": settings.google_client_id,
+                    "client_secret": settings.google_client_secret,
+                    "redirect_uri": redirect_uri,
+                    "grant_type": "authorization_code",
+                },
+            )
+            tok_res.raise_for_status()
+            access_token = tok_res.json().get("access_token")
+            if not isinstance(access_token, str) or not access_token:
+                raise ValueError("Missing access token")
+            user_res = client.get(
+                "https://www.googleapis.com/oauth2/v3/userinfo",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+            user_res.raise_for_status()
+            profile = user_res.json()
+    except Exception:
+        return _google_error_redirect(safe_return, "exchange_failed")
+
+    email = profile.get("email") if isinstance(profile.get("email"), str) else None
+    if not email or profile.get("email_verified") is False:
+        return _google_error_redirect(safe_return, "unverified_email")
+
+    full_name = profile.get("name") if isinstance(profile.get("name"), str) else None
+    sep = "&" if "?" in safe_return else "?"
+    ok_resp = RedirectResponse(url=f"{safe_return}{sep}google=ok", status_code=302)
+    sess = _resolve_or_init_session(request, Response(), db)
+    _complete_google_login(db, sess, settings, ok_resp, email=email, full_name=full_name)
+    ok_resp.delete_cookie(GOOGLE_OAUTH_COOKIE, path="/")
+    return ok_resp
+
+
+@router.post("/auth/google/demo", response_model=SessionResponse)
+def google_demo_signin(
+    body: GoogleDemoAuthRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(_get_db),
+    sess: SessionRow = Depends(_require_csrf),
+) -> SessionResponse:
+    settings = _get_settings(request)
+    mode, _ = _google_signin_mode(settings)
+    if mode != "demo":
+        raise AppError(
+            code="FEATURE_DISABLED",
+            message=(
+                "Demo Google Sign-In is disabled because live Google OAuth is active "
+                "or Google Sign-In is turned off."
+            ),
+            status_code=403,
+        )
+    return _complete_google_login(
+        db,
+        sess,
+        settings,
+        response,
+        email=body.email,
+        full_name=body.full_name,
+        username=body.username,
+        date_of_birth=body.date_of_birth,
+    )
 
 
 # ---------------- Products & Charts ----------------
@@ -2648,6 +3140,9 @@ def export_account_data(
             "id": user.id,
             "email": user.email,
             "phone": user.phone,
+            "username": user.username,
+            "date_of_birth": user.date_of_birth,
+            "auth_provider": user.auth_provider,
             "display_name": user.display_name,
         },
         "profiles": [

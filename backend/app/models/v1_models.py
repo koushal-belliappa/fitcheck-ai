@@ -12,6 +12,9 @@ class UserRow(Base, TimestampMixin):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     email: Mapped[str | None] = mapped_column(String(254), unique=True, index=True, nullable=True)
     phone: Mapped[str | None] = mapped_column(String(32), unique=True, index=True, nullable=True)
+    username: Mapped[str | None] = mapped_column(String(40), unique=True, index=True, nullable=True)
+    date_of_birth: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    auth_provider: Mapped[str] = mapped_column(String(24), default="password", nullable=False)
     password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
     display_name: Mapped[str] = mapped_column(String(100), nullable=False)
 

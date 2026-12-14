@@ -60,6 +60,8 @@ test.describe("FitCheck Full Shopper & Account Workspace Flow", () => {
 
     await page.getByRole("button", { name: "Create account" }).click();
     await expect(page.getByRole("heading", { name: "Create account" })).toBeVisible();
+    await page.locator("#auth-username-register").fill(`tools_${String(Date.now()).slice(-6)}`);
+    await page.locator("#auth-dob-register").fill("1995-08-14");
     await page.locator("#auth-fullname-register").fill("Tools Tester");
     await page.locator("#auth-email-register").fill(`tools-e2e-${Date.now()}@example.com`);
     await page.locator("#auth-password-register").fill("FitCheck99!");

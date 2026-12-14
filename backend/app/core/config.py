@@ -78,9 +78,12 @@ class Settings(BaseModel):
     tryon_hourly_quota: int = 8
     tryon_retention_seconds: int = 3600
 
-    feature_google_signin: bool = False
+    feature_google_signin: bool = True
     feature_magic_link: bool = False
     feature_tryon_enabled: bool = True
+    google_client_id: str | None = None
+    google_client_secret: str | None = None
+    google_redirect_uri: str | None = None
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -151,9 +154,12 @@ class Settings(BaseModel):
             ),
             tryon_hourly_quota=max(1, _env_int("TRYON_HOURLY_QUOTA", 8)),
             tryon_retention_seconds=min(3600, max(60, _env_int("TRYON_RETENTION_SECONDS", 3600))),
-            feature_google_signin=_env_bool("FEATURE_GOOGLE_SIGNIN", False),
+            feature_google_signin=_env_bool("FEATURE_GOOGLE_SIGNIN", True),
             feature_magic_link=_env_bool("FEATURE_MAGIC_LINK", False),
             feature_tryon_enabled=_env_bool("FEATURE_TRYON_ENABLED", True),
+            google_client_id=os.environ.get("GOOGLE_CLIENT_ID", "").strip() or None,
+            google_client_secret=os.environ.get("GOOGLE_CLIENT_SECRET", "").strip() or None,
+            google_redirect_uri=os.environ.get("GOOGLE_REDIRECT_URI", "").strip() or None,
         )
 
 

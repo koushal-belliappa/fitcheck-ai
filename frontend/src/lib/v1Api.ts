@@ -9,6 +9,11 @@ import {
   normalizePhoneInput,
 } from "./authValidation";
 import { clientEnv, type ApiMode } from "./env";
+import {
+  normalizeUsernameInput,
+  validateDateOfBirthInput,
+  validateUsernameInput,
+} from "./profileValidation";
 
 export type UnitSystem = "cm" | "in";
 export type FitPreference = "snug" | "regular" | "relaxed";
@@ -27,13 +32,24 @@ export interface UserSummary {
   id: string;
   email: string | null;
   phone?: string | null;
+  username?: string | null;
+  date_of_birth?: string | null;
   display_name: string;
+  auth_provider?: "password" | "google";
+  has_password?: boolean;
   is_guest: boolean;
 }
 
 export type AuthRegisterInput =
   | string
-  | { full_name?: string | null; email?: string | null; phone?: string | null; password: string };
+  | {
+      full_name?: string | null;
+      username?: string | null;
+      date_of_birth?: string | null;
+      email?: string | null;
+      phone?: string | null;
+      password: string;
+    };
 
 export interface ForgotPasswordResponse {
   sent: boolean;
@@ -60,6 +76,9 @@ export interface SessionResponse {
   user: UserSummary;
   csrf_token: string;
   ephemeral_storage?: boolean;
+  google_signin_mode?: "oauth" | "demo" | "disabled";
+  google_client_configured?: boolean;
+  profile_incomplete?: boolean;
 }
 
 export interface ChartRowSpec {
@@ -239,6 +258,21 @@ export class V1ApiError extends Error {
   }
 }
 
+export interface UpdateAccountInput {
+  full_name?: string | null;
+  username?: string | null;
+  date_of_birth?: string | null;
+  email?: string | null;
+  phone?: string | null;
+}
+
+export interface GoogleDemoInput {
+  email: string;
+  full_name?: string | null;
+  username?: string;
+  date_of_birth?: string;
+}
+
 export interface V1ApiClient {
   readonly mode: ApiMode;
   onSessionChange(listener: (session: SessionResponse) => void): () => void;
@@ -246,6 +280,9 @@ export interface V1ApiClient {
   register(input: AuthRegisterInput, legacyPassword?: string): Promise<SessionResponse>;
   login(identifier: string, password: string, rememberMe?: boolean): Promise<SessionResponse>;
   logout(): Promise<SessionResponse>;
+  updateAccount(input: UpdateAccountInput): Promise<SessionResponse>;
+  getGoogleStartUrl(returnTo?: string): string;
+  googleDemoSignIn(input: GoogleDemoInput): Promise<SessionResponse>;
   requestPasswordReset(identifier: string): Promise<ForgotPasswordResponse>;
   verifyResetCode(identifier: string, code: string): Promise<VerifyResetCodeResponse>;
   resetPassword(input: {
@@ -254,7 +291,7 @@ export interface V1ApiClient {
     code?: string;
     new_password: string;
   }): Promise<ResetPasswordResponse>;
-  changePassword(currentPassword: string, newPassword: string): Promise<SessionResponse>;
+  changePassword(currentPassword: string | null, newPassword: string): Promise<SessionResponse>;
   getSampleProducts(): Promise<ProductSummary[]>;
   getProduct(productId: string): Promise<ProductSummary>;
   resolveProduct(url: string, variant?: string): Promise<ProductSummary>;
@@ -569,7 +606,11 @@ class MockV1ApiClient implements V1ApiClient {
     id: "sess-mock-guest",
     email: null,
     phone: null,
+    username: null,
+    date_of_birth: null,
     display_name: "Guest",
+    auth_provider: "password",
+    has_password: false,
     is_guest: true,
   };
   private csrf = "mock-csrf-token";
@@ -577,6 +618,9 @@ class MockV1ApiClient implements V1ApiClient {
     id: string;
     email: string | null;
     phone: string | null;
+    username: string | null;
+    date_of_birth: string | null;
+    auth_provider: "password" | "google";
     password: string;
     display_name: string;
   }> = [];
@@ -620,7 +664,14 @@ class MockV1ApiClient implements V1ApiClient {
   }
 
   async getSession(): Promise<SessionResponse> {
-    return { authenticated: this.authenticated, user: this.user, csrf_token: this.csrf };
+    return {
+      authenticated: this.authenticated,
+      user: this.user,
+      csrf_token: this.csrf,
+      google_signin_mode: "demo",
+      google_client_configured: false,
+      profile_incomplete: this.authenticated && !(this.user.username && this.user.date_of_birth),
+    };
   }
 
   private findMockAccount(channel: "email" | "phone", normalized: string) {
@@ -631,6 +682,8 @@ class MockV1ApiClient implements V1ApiClient {
 
   async register(input: AuthRegisterInput, legacyPassword?: string): Promise<SessionResponse> {
     const rawFullName = typeof input === "string" ? "" : (input.full_name ?? "");
+    const rawUsername = typeof input === "string" ? "" : (input.username ?? "");
+    const rawDob = typeof input === "string" ? "" : (input.date_of_birth ?? "");
     const rawEmail = typeof input === "string" ? input : (input.email ?? "");
     const rawPhone = typeof input === "string" ? "" : (input.phone ?? "");
     const password = typeof input === "string" ? (legacyPassword ?? "") : input.password;
@@ -696,12 +749,47 @@ class MockV1ApiClient implements V1ApiClient {
       );
     }
 
+    let username: string | null = null;
+    if (rawUsername.trim()) {
+      const unameErr = validateUsernameInput(rawUsername);
+      if (unameErr) {
+        throw new V1ApiError(
+          { code: "INVALID_USERNAME", message: unameErr, field: "username" },
+          422
+        );
+      }
+      username = normalizeUsernameInput(rawUsername);
+      if (this.mockAccounts.some((a) => a.username === username)) {
+        throw new V1ApiError(
+          {
+            code: "USERNAME_TAKEN",
+            message: "That username is already taken.",
+            field: "username",
+          },
+          409
+        );
+      }
+    }
+    let dateOfBirth: string | null = null;
+    if (rawDob.trim()) {
+      const dobErr = validateDateOfBirthInput(rawDob);
+      if (dobErr) {
+        throw new V1ApiError({ code: "INVALID_DOB", message: dobErr, field: "date_of_birth" }, 422);
+      }
+      dateOfBirth = rawDob.trim();
+    }
+
     const displayName =
-      rawFullName.trim() || (email ? email.split("@")[0] : `Shopper ••${phone!.slice(-4)}`);
+      rawFullName.trim() ||
+      username ||
+      (email ? email.split("@")[0] : `Shopper ••${phone!.slice(-4)}`);
     const account = {
       id: `usr-mock-${this.mockAccounts.length + 1}`,
       email,
       phone,
+      username,
+      date_of_birth: dateOfBirth,
+      auth_provider: "password" as const,
       password,
       display_name: displayName,
     };
@@ -711,7 +799,11 @@ class MockV1ApiClient implements V1ApiClient {
       id: account.id,
       email: account.email,
       phone: account.phone,
+      username: account.username,
+      date_of_birth: account.date_of_birth,
       display_name: account.display_name,
+      auth_provider: account.auth_provider,
+      has_password: true,
       is_guest: false,
     };
     const sess = await this.getSession();
@@ -730,7 +822,7 @@ class MockV1ApiClient implements V1ApiClient {
     }
     const existing = this.findMockAccount(parsed.channel, parsed.normalized);
     if (existing) {
-      if (existing.password !== password) {
+      if (!existing.password || existing.password !== password) {
         throw new V1ApiError(
           {
             code: "INVALID_CREDENTIALS",
@@ -744,7 +836,11 @@ class MockV1ApiClient implements V1ApiClient {
         id: existing.id,
         email: existing.email,
         phone: existing.phone,
+        username: existing.username,
+        date_of_birth: existing.date_of_birth,
         display_name: existing.display_name,
+        auth_provider: existing.auth_provider,
+        has_password: Boolean(existing.password),
         is_guest: false,
       };
     } else {
@@ -756,6 +852,9 @@ class MockV1ApiClient implements V1ApiClient {
         id: "usr-mock-1",
         email: parsed.channel === "email" ? parsed.normalized : null,
         phone: parsed.channel === "phone" ? parsed.normalized : null,
+        username: null,
+        date_of_birth: null,
+        auth_provider: "password" as const,
         password,
         display_name: displayName,
       };
@@ -765,10 +864,169 @@ class MockV1ApiClient implements V1ApiClient {
         id: created.id,
         email: created.email,
         phone: created.phone,
+        username: null,
+        date_of_birth: null,
         display_name: created.display_name,
+        auth_provider: "password",
+        has_password: true,
         is_guest: false,
       };
     }
+    const sess = await this.getSession();
+    emitSessionChange(sess);
+    return sess;
+  }
+
+  async updateAccount(input: UpdateAccountInput): Promise<SessionResponse> {
+    this.requireSignedIn();
+    const acc = this.mockAccounts.find((a) => a.id === this.user.id);
+    if (input.username !== undefined && input.username !== null) {
+      const unameErr = validateUsernameInput(input.username);
+      if (unameErr) {
+        throw new V1ApiError(
+          { code: "INVALID_USERNAME", message: unameErr, field: "username" },
+          422
+        );
+      }
+      const cleanUname = normalizeUsernameInput(input.username);
+      if (this.mockAccounts.some((a) => a.username === cleanUname && a.id !== this.user.id)) {
+        throw new V1ApiError(
+          { code: "USERNAME_TAKEN", message: "That username is already taken.", field: "username" },
+          409
+        );
+      }
+      this.user = { ...this.user, username: cleanUname };
+      if (acc) acc.username = cleanUname;
+    }
+    if (input.date_of_birth !== undefined && input.date_of_birth !== null) {
+      const dobErr = validateDateOfBirthInput(input.date_of_birth);
+      if (dobErr) {
+        throw new V1ApiError({ code: "INVALID_DOB", message: dobErr, field: "date_of_birth" }, 422);
+      }
+      const cleanDob = input.date_of_birth.trim();
+      this.user = { ...this.user, date_of_birth: cleanDob };
+      if (acc) acc.date_of_birth = cleanDob;
+    }
+    if (input.full_name !== undefined && input.full_name !== null) {
+      const cleanName = input.full_name.trim();
+      if (!cleanName) {
+        throw new V1ApiError(
+          {
+            code: "VALIDATION_ERROR",
+            message: "Display name cannot be empty.",
+            field: "full_name",
+          },
+          422
+        );
+      }
+      this.user = { ...this.user, display_name: cleanName };
+      if (acc) acc.display_name = cleanName;
+    }
+    if (input.email !== undefined && input.email !== null && input.email.trim()) {
+      const normEmail = normalizeEmailInput(input.email);
+      if (!normEmail) {
+        throw new V1ApiError(
+          { code: "INVALID_EMAIL", message: "Enter a valid email address.", field: "email" },
+          422
+        );
+      }
+      if (this.mockAccounts.some((a) => a.email === normEmail && a.id !== this.user.id)) {
+        throw new V1ApiError(
+          {
+            code: "ACCOUNT_EXISTS",
+            message: "Another account already uses this email address.",
+            field: "email",
+          },
+          409
+        );
+      }
+      this.user = { ...this.user, email: normEmail };
+      if (acc) acc.email = normEmail;
+    }
+    if (input.phone !== undefined && input.phone !== null && input.phone.trim()) {
+      const normPhone = normalizePhoneInput(input.phone);
+      if (!normPhone) {
+        throw new V1ApiError(
+          {
+            code: "INVALID_PHONE",
+            message: "Enter a valid phone number (7–15 digits, optional + country code).",
+            field: "phone",
+          },
+          422
+        );
+      }
+      if (this.mockAccounts.some((a) => a.phone === normPhone && a.id !== this.user.id)) {
+        throw new V1ApiError(
+          {
+            code: "ACCOUNT_EXISTS",
+            message: "Another account already uses this phone number.",
+            field: "phone",
+          },
+          409
+        );
+      }
+      this.user = { ...this.user, phone: normPhone };
+      if (acc) acc.phone = normPhone;
+    }
+    const sess = await this.getSession();
+    emitSessionChange(sess);
+    return sess;
+  }
+
+  getGoogleStartUrl(returnTo = "/signin"): string {
+    return `/api/v1/auth/google/start?return_to=${encodeURIComponent(returnTo)}`;
+  }
+
+  async googleDemoSignIn(input: GoogleDemoInput): Promise<SessionResponse> {
+    const normEmail = normalizeEmailInput(input.email);
+    if (!normEmail) {
+      throw new V1ApiError(
+        { code: "INVALID_EMAIL", message: "Enter a valid Google email address.", field: "email" },
+        422
+      );
+    }
+    let existing = this.findMockAccount("email", normEmail);
+    if (!existing) {
+      let cleanUsername: string | null = null;
+      if (input.username?.trim()) {
+        const err = validateUsernameInput(input.username);
+        if (err) {
+          throw new V1ApiError({ code: "INVALID_USERNAME", message: err, field: "username" }, 422);
+        }
+        cleanUsername = normalizeUsernameInput(input.username);
+      }
+      let cleanDob: string | null = null;
+      if (input.date_of_birth?.trim()) {
+        const err = validateDateOfBirthInput(input.date_of_birth);
+        if (err) {
+          throw new V1ApiError({ code: "INVALID_DOB", message: err, field: "date_of_birth" }, 422);
+        }
+        cleanDob = input.date_of_birth.trim();
+      }
+      existing = {
+        id: `usr-mock-g-${this.mockAccounts.length + 1}`,
+        email: normEmail,
+        phone: null,
+        username: cleanUsername,
+        date_of_birth: cleanDob,
+        auth_provider: "google",
+        password: "",
+        display_name: input.full_name?.trim() || normEmail.split("@")[0]!,
+      };
+      this.mockAccounts.push(existing);
+    }
+    this.authenticated = true;
+    this.user = {
+      id: existing.id,
+      email: existing.email,
+      phone: existing.phone,
+      username: existing.username,
+      date_of_birth: existing.date_of_birth,
+      display_name: existing.display_name,
+      auth_provider: existing.auth_provider,
+      has_password: Boolean(existing.password),
+      is_guest: false,
+    };
     const sess = await this.getSession();
     emitSessionChange(sess);
     return sess;
@@ -931,7 +1189,10 @@ class MockV1ApiClient implements V1ApiClient {
     };
   }
 
-  async changePassword(currentPassword: string, newPassword: string): Promise<SessionResponse> {
+  async changePassword(
+    currentPassword: string | null,
+    newPassword: string
+  ): Promise<SessionResponse> {
     this.requireSignedIn();
     if (newPassword.length < 8) {
       throw new V1ApiError(
@@ -943,29 +1204,43 @@ class MockV1ApiClient implements V1ApiClient {
         422
       );
     }
-    if (newPassword === currentPassword) {
-      throw new V1ApiError(
-        {
-          code: "SAME_PASSWORD",
-          message: "Choose a new password that differs from your current password.",
-          field: "new_password",
-        },
-        422
-      );
-    }
     const acc = this.mockAccounts.find((a) => a.id === this.user.id);
-    if (acc && acc.password !== currentPassword) {
-      throw new V1ApiError(
-        {
-          code: "INVALID_CREDENTIALS",
-          message: "Current password did not match.",
-          field: "current_password",
-        },
-        401
-      );
+    const hasPw = Boolean(acc?.password);
+    if (hasPw) {
+      if (!currentPassword) {
+        throw new V1ApiError(
+          {
+            code: "VALIDATION_ERROR",
+            message: "Enter your current password.",
+            field: "current_password",
+          },
+          422
+        );
+      }
+      if (newPassword === currentPassword) {
+        throw new V1ApiError(
+          {
+            code: "SAME_PASSWORD",
+            message: "Choose a new password that differs from your current password.",
+            field: "new_password",
+          },
+          422
+        );
+      }
+      if (acc && acc.password !== currentPassword) {
+        throw new V1ApiError(
+          {
+            code: "INVALID_CREDENTIALS",
+            message: "Current password did not match.",
+            field: "current_password",
+          },
+          401
+        );
+      }
     }
     if (acc) {
       acc.password = newPassword;
+      this.user = { ...this.user, has_password: true };
     }
     const sess = await this.getSession();
     emitSessionChange(sess);
@@ -1638,6 +1913,8 @@ class LiveV1ApiClient implements V1ApiClient {
         ? { email: input, phone: null, password: legacyPassword ?? "" }
         : {
             full_name: input.full_name?.trim() || null,
+            username: input.username?.trim() || null,
+            date_of_birth: input.date_of_birth?.trim() || null,
             email: input.email?.trim() || null,
             phone: input.phone?.trim() || null,
             password: input.password,
@@ -1708,11 +1985,47 @@ class LiveV1ApiClient implements V1ApiClient {
     });
   }
 
-  async changePassword(currentPassword: string, newPassword: string): Promise<SessionResponse> {
+  async changePassword(
+    currentPassword: string | null,
+    newPassword: string
+  ): Promise<SessionResponse> {
     const data = await this.request<SessionResponse>("/auth/password/change", {
       method: "POST",
       needsCsrf: true,
-      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+      body: JSON.stringify({
+        current_password: currentPassword || null,
+        new_password: newPassword,
+      }),
+    });
+    this.csrfToken = data.csrf_token;
+    this.lastSession = data;
+    this.inFlightSession = null;
+    emitSessionChange(data);
+    return data;
+  }
+
+  async updateAccount(input: UpdateAccountInput): Promise<SessionResponse> {
+    const data = await this.request<SessionResponse>("/account", {
+      method: "PATCH",
+      needsCsrf: true,
+      body: JSON.stringify(input),
+    });
+    this.csrfToken = data.csrf_token;
+    this.lastSession = data;
+    this.inFlightSession = null;
+    emitSessionChange(data);
+    return data;
+  }
+
+  getGoogleStartUrl(returnTo = "/signin"): string {
+    return `${clientEnv.apiBaseUrl}/api/v1/auth/google/start?return_to=${encodeURIComponent(returnTo)}`;
+  }
+
+  async googleDemoSignIn(input: GoogleDemoInput): Promise<SessionResponse> {
+    const data = await this.request<SessionResponse>("/auth/google/demo", {
+      method: "POST",
+      needsCsrf: true,
+      body: JSON.stringify(input),
     });
     this.csrfToken = data.csrf_token;
     this.lastSession = data;

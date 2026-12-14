@@ -22,7 +22,7 @@ export const AnimatedInput = forwardRef<HTMLInputElement, AnimatedInputProps>(
     const errorId = `${inputId}-error`;
     const [focused, setFocused] = useState(false);
 
-    const floated = focused || valueText.length > 0;
+    const floated = focused || valueText.length > 0 || rest.type === "date";
 
     return (
       <div className={error ? "auth-shake" : undefined}>

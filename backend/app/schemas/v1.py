@@ -8,7 +8,11 @@ class UserSummary(BaseModel):
     id: str
     email: str | None = None
     phone: str | None = None
+    username: str | None = None
+    date_of_birth: str | None = None
     display_name: str
+    auth_provider: Literal["password", "google"] = "password"
+    has_password: bool = True
     is_guest: bool
 
 
@@ -17,10 +21,15 @@ class SessionResponse(BaseModel):
     user: UserSummary
     csrf_token: str
     ephemeral_storage: bool = False
+    google_signin_mode: Literal["oauth", "demo", "disabled"] = "disabled"
+    google_client_configured: bool = False
+    profile_incomplete: bool = False
 
 
 class AuthRegisterRequest(BaseModel):
     full_name: str | None = Field(default=None, max_length=100)
+    username: str | None = Field(default=None, min_length=3, max_length=32)
+    date_of_birth: str | None = Field(default=None, min_length=10, max_length=10)
     email: str | None = Field(default=None, max_length=254)
     phone: str | None = Field(default=None, max_length=32)
     password: str = Field(min_length=8, max_length=128)
@@ -74,8 +83,23 @@ class ResetPasswordResponse(BaseModel):
 
 
 class ChangePasswordRequest(BaseModel):
-    current_password: str = Field(min_length=1, max_length=128)
+    current_password: str | None = Field(default=None, max_length=128)
     new_password: str = Field(min_length=8, max_length=128)
+
+
+class UpdateAccountRequest(BaseModel):
+    full_name: str | None = Field(default=None, min_length=1, max_length=100)
+    username: str | None = Field(default=None, min_length=3, max_length=32)
+    date_of_birth: str | None = Field(default=None, min_length=10, max_length=10)
+    email: str | None = Field(default=None, max_length=254)
+    phone: str | None = Field(default=None, max_length=32)
+
+
+class GoogleDemoAuthRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    full_name: str | None = Field(default=None, max_length=100)
+    username: str | None = Field(default=None, min_length=3, max_length=32)
+    date_of_birth: str | None = Field(default=None, min_length=10, max_length=10)
 
 
 class ChartRowSchema(BaseModel):

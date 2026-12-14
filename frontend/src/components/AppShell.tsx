@@ -90,14 +90,25 @@ export function AppShell({ children }: AppShellProps) {
               <span>Personal tools</span>
             </Link>
             <Link
-              to="/privacy"
+              to="/settings"
               className={`inline-flex min-h-[44px] items-center rounded-[12px] px-3 text-[14px] font-semibold ${
-                location.pathname === "/privacy"
+                location.pathname === "/settings"
                   ? "bg-[var(--mist)] text-[var(--forest)]"
                   : "text-[var(--muted)] hover:text-[var(--ink)]"
               }`}
             >
-              Privacy
+              Settings
+            </Link>
+
+            <Link
+              to="/privacy-policy"
+              className={`inline-flex min-h-[44px] items-center rounded-[12px] px-3 text-[14px] font-semibold ${
+                location.pathname === "/privacy" || location.pathname === "/privacy-policy"
+                  ? "bg-[var(--mist)] text-[var(--forest)]"
+                  : "text-[var(--muted)] hover:text-[var(--ink)]"
+              }`}
+            >
+              Privacy Policy
             </Link>
 
             <ThemeToggle />

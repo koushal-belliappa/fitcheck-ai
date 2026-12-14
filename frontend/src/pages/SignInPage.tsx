@@ -17,12 +17,6 @@ import { AuthContainer } from "../components/auth/AuthContainer";
 import { LoginForm, type LoginFormValues } from "../components/auth/LoginForm";
 import { RegisterForm, type RegisterFormValues } from "../components/auth/RegisterForm";
 import type { VerifyCodeResult } from "../components/auth/VerificationCodePanel";
-
-const ForgotPasswordForm = lazy(() =>
-  import("../components/auth/ForgotPasswordForm").then((m) => ({
-    default: m.ForgotPasswordForm,
-  }))
-);
 import {
   preloadGsapMorph,
   runLiquidAuthTransition,
@@ -35,15 +29,47 @@ import {
   normalizeEmailInput,
   normalizePhoneInput,
 } from "../lib/authValidation";
+import { clientEnv } from "../lib/env";
+import {
+  normalizeUsernameInput,
+  validateDateOfBirthInput,
+  validateUsernameInput,
+} from "../lib/profileValidation";
+import {
+  clearSavedLoginHint,
+  getBrowserPasswordCredential,
+  readSavedLoginHint,
+  storeBrowserPasswordCredential,
+  writeSavedLoginHint,
+  type SavedLoginHint,
+} from "../lib/savedCredentials";
 import { v1Api, V1ApiError } from "../lib/v1Api";
 import { useSceneCapabilities } from "../lib/webgl";
+
+const ForgotPasswordForm = lazy(() =>
+  import("../components/auth/ForgotPasswordForm").then((m) => ({
+    default: m.ForgotPasswordForm,
+  }))
+);
+
+const CompleteProfileForm = lazy(() =>
+  import("../components/auth/CompleteProfileForm").then((m) => ({
+    default: m.CompleteProfileForm,
+  }))
+);
+
+const GoogleDemoForm = lazy(() =>
+  import("../components/auth/GoogleDemoForm").then((m) => ({
+    default: m.GoogleDemoForm,
+  }))
+);
 
 const loginSchema = z.object({
   identifier: z
     .string()
     .refine(
       (val) => classifyAuthIdentifier(val) !== null,
-      "Enter a valid email address or phone number."
+      "Enter a valid phone number or email address."
     ),
   password: z.string().min(8, "Password must be at least 8 characters."),
 });
@@ -51,6 +77,8 @@ const loginSchema = z.object({
 const registerSchema = z
   .object({
     fullName: z.string().max(100, "Name must be under 100 characters."),
+    username: z.string(),
+    dateOfBirth: z.string(),
     email: z.string(),
     phone: z.string(),
     password: z.string().min(8, "Password must be at least 8 characters."),
@@ -61,10 +89,9 @@ const registerSchema = z
     if (!email && !phone) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ["email"],
-        message: "Enter an email address or phone number.",
+        path: ["phone"],
+        message: "Enter a phone number or email address.",
       });
-      return;
     }
     if (email && normalizeEmailInput(email) === null) {
       ctx.addIssue({
@@ -78,6 +105,22 @@ const registerSchema = z
         code: z.ZodIssueCode.custom,
         path: ["phone"],
         message: "Enter a valid phone number (7–15 digits, optional + country code).",
+      });
+    }
+    const unameErr = validateUsernameInput(vals.username);
+    if (unameErr) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["username"],
+        message: unameErr,
+      });
+    }
+    const dobErr = validateDateOfBirthInput(vals.dateOfBirth);
+    if (dobErr) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["dateOfBirth"],
+        message: dobErr,
       });
     }
   });
@@ -94,7 +137,27 @@ export default function SignInPage() {
   const [isTransitioning, setIsTransitioning] = useState(false);
   const [staggerActive, setStaggerActive] = useState(false);
 
-  const [rememberMe, setRememberMe] = useState(true);
+  // Step 1 (Phone / optional email + Google) -> Step 2 (Password + Save password)
+  const [loginStep, setLoginStep] = useState<"identifier" | "password">("identifier");
+  const [identifierChannel, setIdentifierChannel] = useState<"phone" | "email">("phone");
+  const [savePassword, setSavePassword] = useState(true);
+  const [savedHint, setSavedHint] = useState<SavedLoginHint | null>(() =>
+    typeof window !== "undefined" ? readSavedLoginHint() : null
+  );
+
+  // Google Sign-In state
+  const [googleMode, setGoogleMode] = useState<"oauth" | "demo" | "disabled">(() =>
+    clientEnv.enableGoogleSignIn ? "demo" : "disabled"
+  );
+  const [googleDemoOpen, setGoogleDemoOpen] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
+
+  // Post-Google / missing profile completion (Username + DOB)
+  const [completeProfileOpen, setCompleteProfileOpen] = useState(false);
+  const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
+  const [completeInitialUsername, setCompleteInitialUsername] = useState("");
+  const [completeInitialDob, setCompleteInitialDob] = useState("");
+
   const [serverError, setServerError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [guestLoading, setGuestLoading] = useState(false);
@@ -129,6 +192,7 @@ export default function SignInPage() {
 
   const loginHeadingRef = useRef<HTMLHeadingElement>(null);
   const registerHeadingRef = useRef<HTMLHeadingElement>(null);
+  const completeHeadingRef = useRef<HTMLHeadingElement>(null);
   const forgotHeadingRef = useRef<HTMLHeadingElement>(null);
   const resetHeadingRef = useRef<HTMLHeadingElement>(null);
 
@@ -139,7 +203,6 @@ export default function SignInPage() {
   useEffect(() => {
     let preloadTimer: number | undefined;
     if (!reducedMotion && typeof window !== "undefined") {
-      // Defer background GSAP preload past initial Lighthouse TTI capture unless user interacts sooner
       preloadTimer = window.setTimeout(() => preloadGsapMorph(), 4000);
     }
     return () => {
@@ -150,6 +213,47 @@ export default function SignInPage() {
     };
   }, [reducedMotion]);
 
+  useEffect(() => {
+    let cancelled = false;
+    v1Api
+      .getSession()
+      .then((sess) => {
+        if (cancelled) return;
+        if (sess.google_signin_mode) {
+          setGoogleMode(sess.google_signin_mode);
+        } else {
+          setGoogleMode(clientEnv.enableGoogleSignIn ? "demo" : "disabled");
+        }
+        const gOk = searchParams.get("google") === "ok";
+        const gErr = searchParams.get("google_error");
+        if (gErr) {
+          setServerError(
+            "Google sign-in could not be completed. Try again or continue with your phone number."
+          );
+          return;
+        }
+        if (gOk && sess.authenticated) {
+          if (sess.profile_incomplete) {
+            setSignedInEmail(sess.user.email);
+            setCompleteInitialUsername(sess.user.username ?? "");
+            setCompleteInitialDob(sess.user.date_of_birth ?? "");
+            setCompleteProfileOpen(true);
+            window.requestAnimationFrame(() => {
+              completeHeadingRef.current?.focus({ preventScroll: true });
+            });
+          } else {
+            navigate(returnTo, { replace: true });
+          }
+        }
+      })
+      .catch(() => {
+        // Session error surfaces cleanly on form interaction
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [navigate, returnTo, searchParams]);
+
   const loginForm = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
     defaultValues: { identifier: "", password: "" },
@@ -157,26 +261,34 @@ export default function SignInPage() {
 
   const registerForm = useForm<RegisterFormValues>({
     resolver: zodResolver(registerSchema),
-    defaultValues: { fullName: "", email: "", phone: "", password: "" },
+    defaultValues: {
+      fullName: "",
+      username: "",
+      dateOfBirth: "",
+      email: "",
+      phone: "",
+      password: "",
+    },
   });
 
   const switchMode = (nextMode: AuthMode) => {
-    if (isTransitioning || (nextMode === mode && forgotStep === null)) return;
+    if (isTransitioning || (nextMode === mode && forgotStep === null && !googleDemoOpen)) return;
 
     setForgotStep(null);
     setForgotChallenge(null);
     setResetToken(null);
+    setGoogleDemoOpen(false);
+    setCompleteProfileOpen(false);
     setServerError(null);
     setStatusMessage(null);
     loginForm.clearErrors();
     registerForm.clearErrors();
 
-    // Carry typed email or phone cleanly across modes
     if (mode === "login" && nextMode === "register") {
       const idVal = (loginForm.getValues("identifier") || "").trim();
       const pwVal = loginForm.getValues("password") || "";
       if (idVal) {
-        if (isPhoneLikeInput(idVal)) {
+        if (identifierChannel === "phone" || isPhoneLikeInput(idVal)) {
           registerForm.setValue("phone", idVal);
           registerForm.setValue("email", "");
         } else {
@@ -187,15 +299,20 @@ export default function SignInPage() {
         registerForm.setValue("password", pwVal);
       }
     } else if (mode === "register" && nextMode === "login") {
-      const regEmail = (registerForm.getValues("email") || "").trim();
       const regPhone = (registerForm.getValues("phone") || "").trim();
+      const regEmail = (registerForm.getValues("email") || "").trim();
       const pwVal = registerForm.getValues("password") || "";
-      if (regEmail || regPhone) {
-        loginForm.setValue("identifier", regEmail || regPhone);
+      if (regPhone) {
+        setIdentifierChannel("phone");
+        loginForm.setValue("identifier", regPhone);
+      } else if (regEmail) {
+        setIdentifierChannel("email");
+        loginForm.setValue("identifier", regEmail);
       }
       if (pwVal && !loginForm.getValues("password")) {
         loginForm.setValue("password", pwVal);
       }
+      setLoginStep("identifier");
     }
 
     if (staggerTimerRef.current !== undefined) window.clearTimeout(staggerTimerRef.current);
@@ -254,9 +371,73 @@ export default function SignInPage() {
     }, 520);
   };
 
+  const handleToggleIdentifierChannel = () => {
+    setServerError(null);
+    loginForm.clearErrors("identifier");
+    loginForm.setValue("identifier", "");
+    setIdentifierChannel((prev) => (prev === "phone" ? "email" : "phone"));
+    window.requestAnimationFrame(() => {
+      loginForm.setFocus("identifier");
+    });
+  };
+
+  const handleAdvanceIdentifier = async () => {
+    setServerError(null);
+    const raw = (loginForm.getValues("identifier") || "").trim();
+    if (identifierChannel === "phone") {
+      if (!normalizePhoneInput(raw)) {
+        loginForm.setError("identifier", {
+          type: "manual",
+          message: "Enter a valid phone number (7–15 digits, optional + country code).",
+        });
+        loginForm.setFocus("identifier");
+        return;
+      }
+    } else if (!normalizeEmailInput(raw)) {
+      loginForm.setError("identifier", {
+        type: "manual",
+        message: "Enter a valid email address.",
+      });
+      loginForm.setFocus("identifier");
+      return;
+    }
+    loginForm.clearErrors("identifier");
+    setLoginStep("password");
+
+    const browserCred = await getBrowserPasswordCredential();
+    if (browserCred && browserCred.identifier === raw && !loginForm.getValues("password")) {
+      loginForm.setValue("password", browserCred.password);
+    }
+
+    window.requestAnimationFrame(() => {
+      loginForm.setFocus("password");
+    });
+  };
+
+  const handleUseSavedHint = async (hint: SavedLoginHint) => {
+    setServerError(null);
+    loginForm.clearErrors();
+    setIdentifierChannel(hint.method === "email" ? "email" : "phone");
+    loginForm.setValue("identifier", hint.identifier);
+    setLoginStep("password");
+    const browserCred = await getBrowserPasswordCredential();
+    if (browserCred && browserCred.identifier === hint.identifier) {
+      loginForm.setValue("password", browserCred.password);
+    }
+    window.requestAnimationFrame(() => {
+      loginForm.setFocus("password");
+    });
+  };
+
+  const handleClearSavedHint = () => {
+    clearSavedLoginHint();
+    setSavedHint(null);
+  };
+
   const focusLoginErrorField = () => {
     const errs = loginForm.formState.errors;
     if (errs.identifier) {
+      setLoginStep("identifier");
       loginForm.setFocus("identifier");
     } else if (errs.password) {
       loginForm.setFocus("password");
@@ -265,12 +446,16 @@ export default function SignInPage() {
 
   const focusRegisterErrorField = () => {
     const errs = registerForm.formState.errors;
-    if (errs.fullName) {
-      registerForm.setFocus("fullName");
+    if (errs.phone) {
+      registerForm.setFocus("phone");
     } else if (errs.email) {
       registerForm.setFocus("email");
-    } else if (errs.phone) {
-      registerForm.setFocus("phone");
+    } else if (errs.username) {
+      registerForm.setFocus("username");
+    } else if (errs.dateOfBirth) {
+      registerForm.setFocus("dateOfBirth");
+    } else if (errs.fullName) {
+      registerForm.setFocus("fullName");
     } else if (errs.password) {
       registerForm.setFocus("password");
     }
@@ -280,8 +465,26 @@ export default function SignInPage() {
     setServerError(null);
     setStatusMessage(null);
     setSubmitState("submitting");
+    const cleanId = values.identifier.trim();
     try {
-      await v1Api.login(values.identifier.trim(), values.password, rememberMe);
+      const sess = await v1Api.login(cleanId, values.password, savePassword);
+      if (savePassword) {
+        const stored = await storeBrowserPasswordCredential({
+          identifier: cleanId,
+          password: values.password,
+          name: sess.user.display_name,
+        });
+        const nextHint = writeSavedLoginHint({
+          identifier: cleanId,
+          method: identifierChannel,
+          displayName: sess.user.display_name,
+          hasBrowserCredential: stored,
+        });
+        setSavedHint(nextHint);
+      } else {
+        clearSavedLoginHint();
+        setSavedHint(null);
+      }
       completeSuccessNavigation();
     } catch (err) {
       setSubmitState("idle");
@@ -289,6 +492,7 @@ export default function SignInPage() {
         err instanceof Error ? err.message : "Email, phone number, or password did not match.";
       setServerError(msg);
       if (err instanceof V1ApiError && err.field === "identifier") {
+        setLoginStep("identifier");
         loginForm.setFocus("identifier");
       } else {
         loginForm.setFocus("password");
@@ -300,13 +504,32 @@ export default function SignInPage() {
     setServerError(null);
     setStatusMessage(null);
     setSubmitState("submitting");
+    const cleanPhone = values.phone.trim() || null;
+    const cleanEmail = values.email.trim() || null;
     try {
-      await v1Api.register({
+      const sess = await v1Api.register({
         full_name: values.fullName.trim() || null,
-        email: values.email.trim() || null,
-        phone: values.phone.trim() || null,
+        username: normalizeUsernameInput(values.username),
+        date_of_birth: values.dateOfBirth.trim(),
+        email: cleanEmail,
+        phone: cleanPhone,
         password: values.password,
       });
+      if (savePassword) {
+        const preferredId = cleanPhone || cleanEmail || normalizeUsernameInput(values.username);
+        const stored = await storeBrowserPasswordCredential({
+          identifier: preferredId,
+          password: values.password,
+          name: sess.user.display_name,
+        });
+        const nextHint = writeSavedLoginHint({
+          identifier: preferredId,
+          method: cleanPhone ? "phone" : "email",
+          displayName: sess.user.display_name,
+          hasBrowserCredential: stored,
+        });
+        setSavedHint(nextHint);
+      }
       completeSuccessNavigation();
     } catch (err) {
       setSubmitState("idle");
@@ -315,11 +538,80 @@ export default function SignInPage() {
       setServerError(msg);
       if (err instanceof V1ApiError && err.field === "phone") {
         registerForm.setFocus("phone");
+      } else if (err instanceof V1ApiError && err.field === "username") {
+        registerForm.setFocus("username");
+      } else if (err instanceof V1ApiError && err.field === "date_of_birth") {
+        registerForm.setFocus("dateOfBirth");
       } else if (err instanceof V1ApiError && err.field === "password") {
         registerForm.setFocus("password");
       } else {
         registerForm.setFocus("email");
       }
+    }
+  };
+
+  const handleContinueGoogle = () => {
+    setServerError(null);
+    setStatusMessage(null);
+    if (googleMode === "oauth") {
+      const nextTarget = `/signin?next=${encodeURIComponent(returnTo)}`;
+      window.location.assign(v1Api.getGoogleStartUrl(nextTarget));
+      return;
+    }
+    if (googleMode === "demo") {
+      setGoogleDemoOpen(true);
+    }
+  };
+
+  const handleGoogleDemoSubmit = async (values: { email: string; fullName: string }) => {
+    setServerError(null);
+    setGoogleBusy(true);
+    try {
+      const sess = await v1Api.googleDemoSignIn({
+        email: values.email,
+        full_name: values.fullName || null,
+      });
+      setGoogleDemoOpen(false);
+      if (sess.profile_incomplete) {
+        setSignedInEmail(sess.user.email);
+        setCompleteInitialUsername(sess.user.username ?? "");
+        setCompleteInitialDob(sess.user.date_of_birth ?? "");
+        setCompleteProfileOpen(true);
+        window.requestAnimationFrame(() => {
+          completeHeadingRef.current?.focus({ preventScroll: true });
+        });
+      } else {
+        completeSuccessNavigation();
+      }
+    } catch (err) {
+      setServerError(err instanceof Error ? err.message : "Could not complete Google sign-in.");
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
+
+  const handleCompleteProfile = async (values: { username: string; dateOfBirth: string }) => {
+    const uErr = validateUsernameInput(values.username);
+    if (uErr) {
+      setServerError(uErr);
+      return;
+    }
+    const dErr = validateDateOfBirthInput(values.dateOfBirth);
+    if (dErr) {
+      setServerError(dErr);
+      return;
+    }
+    setServerError(null);
+    setSubmitState("submitting");
+    try {
+      await v1Api.updateAccount({
+        username: normalizeUsernameInput(values.username),
+        date_of_birth: values.dateOfBirth,
+      });
+      completeSuccessNavigation();
+    } catch (err) {
+      setSubmitState("idle");
+      setServerError(err instanceof Error ? err.message : "Could not save profile details.");
     }
   };
 
@@ -430,11 +722,14 @@ export default function SignInPage() {
       setNewResetPassword("");
       setConfirmResetPassword("");
       setMode("login");
-      loginForm.setValue("identifier", forgotIdentifier.trim());
+      const trimmedId = forgotIdentifier.trim();
+      setIdentifierChannel(isPhoneLikeInput(trimmedId) ? "phone" : "email");
+      loginForm.setValue("identifier", trimmedId);
       loginForm.setValue("password", "");
+      setLoginStep("password");
       setStatusMessage(res.message);
       window.requestAnimationFrame(() => {
-        loginHeadingRef.current?.focus({ preventScroll: true });
+        loginForm.setFocus("password");
       });
     } catch (err) {
       setResetFieldError(
@@ -451,7 +746,8 @@ export default function SignInPage() {
     setGuestLoading(true);
     try {
       await v1Api.getSession();
-      const guestTarget = returnTo.startsWith("/tools") ? "/app" : returnTo;
+      const guestTarget =
+        returnTo.startsWith("/tools") || returnTo.startsWith("/settings") ? "/app" : returnTo;
       navigate(guestTarget, { replace: true });
     } catch (err) {
       setServerError(
@@ -470,14 +766,13 @@ export default function SignInPage() {
 
   return (
     <div
-      className="font-auth relative flex min-h-dvh flex-col items-center justify-center overflow-x-clip px-3 py-16 sm:px-6"
+      className="font-auth relative flex min-h-dvh flex-col items-center justify-center overflow-x-clip px-3 py-14 sm:px-6"
       style={{
         background: "linear-gradient(135deg, #082653 0%, #0E3572 48%, #174DA1 100%)",
       }}
     >
       <AnimatedBackground reducedMotion={reducedMotion} />
 
-      {/* Minimal top chrome over the atmospheric royal-navy backdrop */}
       <header className="relative z-40 mb-4 flex w-full max-w-[1100px] items-center justify-between gap-3">
         <Link
           to="/"
@@ -513,28 +808,77 @@ export default function SignInPage() {
           smallSphereRef={smallSphereRef}
           reducedMotion={reducedMotion}
           loginSlot={
-            <LoginForm
-              form={loginForm}
-              headingRef={loginHeadingRef}
-              rememberMe={rememberMe}
-              onRememberMeChange={setRememberMe}
-              submitState={submitState}
-              guestLoading={guestLoading}
-              serverError={serverError}
-              statusMessage={statusMessage}
-              onSubmit={onSubmitLogin}
-              onInvalid={focusLoginErrorField}
-              onContinueGuest={handleContinueGuest}
-              onForgotPassword={openForgotFlow}
-              onSwitchToRegister={() => switchMode("register")}
-              staggerClass={staggerClass}
-              staggerStyle={staggerStyle}
-            />
+            completeProfileOpen ? (
+              <Suspense fallback={null}>
+                <CompleteProfileForm
+                  headingRef={completeHeadingRef}
+                  initialUsername={completeInitialUsername}
+                  initialDob={completeInitialDob}
+                  email={signedInEmail}
+                  submitState={submitState}
+                  serverError={serverError}
+                  onSubmit={handleCompleteProfile}
+                  onSkip={() => navigate(returnTo, { replace: true })}
+                />
+              </Suspense>
+            ) : googleDemoOpen ? (
+              <Suspense fallback={null}>
+                <GoogleDemoForm
+                  busy={googleBusy}
+                  serverError={serverError}
+                  onSubmit={handleGoogleDemoSubmit}
+                  onCancel={() => {
+                    setGoogleDemoOpen(false);
+                    setServerError(null);
+                  }}
+                />
+              </Suspense>
+            ) : (
+              <LoginForm
+                form={loginForm}
+                headingRef={loginHeadingRef}
+                loginStep={loginStep}
+                identifierChannel={identifierChannel}
+                onToggleIdentifierChannel={handleToggleIdentifierChannel}
+                onAdvanceIdentifier={() => {
+                  void handleAdvanceIdentifier();
+                }}
+                onEditIdentifier={() => {
+                  setServerError(null);
+                  setLoginStep("identifier");
+                  window.requestAnimationFrame(() => {
+                    loginForm.setFocus("identifier");
+                  });
+                }}
+                savePassword={savePassword}
+                onSavePasswordChange={setSavePassword}
+                savedHint={savedHint}
+                onUseSavedHint={(hint) => {
+                  void handleUseSavedHint(hint);
+                }}
+                onClearSavedHint={handleClearSavedHint}
+                googleMode={googleMode}
+                onContinueGoogle={handleContinueGoogle}
+                submitState={submitState}
+                guestLoading={guestLoading}
+                serverError={serverError}
+                statusMessage={statusMessage}
+                onSubmit={onSubmitLogin}
+                onInvalid={focusLoginErrorField}
+                onContinueGuest={handleContinueGuest}
+                onForgotPassword={openForgotFlow}
+                onSwitchToRegister={() => switchMode("register")}
+                staggerClass={staggerClass}
+                staggerStyle={staggerStyle}
+              />
+            )
           }
           registerSlot={
             <RegisterForm
               form={registerForm}
               headingRef={registerHeadingRef}
+              savePassword={savePassword}
+              onSavePasswordChange={setSavePassword}
               submitState={submitState}
               serverError={serverError}
               onSubmit={onSubmitRegister}
@@ -585,8 +929,15 @@ export default function SignInPage() {
       <footer className="relative z-30 mt-5 text-center text-[12.5px] text-[#C8DCFF]">
         <span>
           FitCheck AI never stores measurements or previews longer than needed.{" "}
-          <Link to="/privacy" className="font-semibold text-white underline underline-offset-4">
-            Privacy &amp; Terms
+          <Link
+            to="/privacy-policy"
+            className="font-semibold text-white underline underline-offset-4"
+          >
+            Privacy Policy
+          </Link>{" "}
+          ·{" "}
+          <Link to="/terms" className="font-semibold text-white underline underline-offset-4">
+            Terms
           </Link>
         </span>
       </footer>

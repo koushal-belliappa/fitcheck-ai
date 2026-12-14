@@ -1,12 +1,14 @@
 import type { CSSProperties, RefObject } from "react";
 import type { UseFormReturn } from "react-hook-form";
-import { Mail, Phone, User } from "lucide-react";
+import { AtSign, Calendar, Mail, Phone, User } from "lucide-react";
 import { AnimatedInput } from "./AnimatedInput";
 import { AuthButton } from "./AuthButton";
 import { PasswordInput } from "./PasswordInput";
 
 export interface RegisterFormValues {
   fullName: string;
+  username: string;
+  dateOfBirth: string;
   email: string;
   phone: string;
   password: string;
@@ -15,6 +17,8 @@ export interface RegisterFormValues {
 export interface RegisterFormProps {
   form: UseFormReturn<RegisterFormValues>;
   headingRef: RefObject<HTMLHeadingElement | null>;
+  savePassword: boolean;
+  onSavePasswordChange: (checked: boolean) => void;
   submitState: "idle" | "submitting" | "confirmed";
   serverError: string | null;
   onSubmit: (values: RegisterFormValues) => void;
@@ -27,6 +31,8 @@ export interface RegisterFormProps {
 export function RegisterForm({
   form,
   headingRef,
+  savePassword,
+  onSavePasswordChange,
   submitState,
   serverError,
   onSubmit,
@@ -36,11 +42,16 @@ export function RegisterForm({
   staggerStyle,
 }: RegisterFormProps) {
   const fullNameValue = form.watch("fullName") || "";
+  const usernameValue = form.watch("username") || "";
+  const dobValue = form.watch("dateOfBirth") || "";
   const emailValue = form.watch("email") || "";
   const phoneValue = form.watch("phone") || "";
   const passwordValue = form.watch("password") || "";
+  const todayIso = new Date().toISOString().slice(0, 10);
 
   const fullNameField = form.register("fullName");
+  const usernameField = form.register("username");
+  const dobField = form.register("dateOfBirth");
   const emailField = form.register("email");
   const phoneField = form.register("phone");
   const passwordField = form.register("password");
@@ -51,19 +62,19 @@ export function RegisterForm({
         <h1
           ref={headingRef}
           tabIndex={-1}
-          className="text-[32px] leading-tight font-semibold tracking-[-0.02em] text-[var(--auth-ink)] focus:outline-none sm:text-[34px]"
+          className="text-[30px] leading-tight font-semibold tracking-[-0.02em] text-[var(--auth-ink)] focus:outline-none sm:text-[32px]"
         >
           Create account
         </h1>
-        <p className="mt-1 text-[14px] text-[var(--auth-muted)]">
-          Set up your profile with your email, phone number, or both.
+        <p className="mt-1 text-[13.5px] text-[var(--auth-muted)]">
+          Add your phone or email, username, and date of birth to save your fit profile.
         </p>
       </div>
 
       {serverError && (
         <div
           role="alert"
-          className="auth-shake mt-4 rounded-[12px] border border-[#D92D20]/35 bg-[var(--auth-danger-bg)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--auth-danger)]"
+          className="auth-shake mt-3 rounded-[12px] border border-[#D92D20]/35 bg-[var(--auth-danger-bg)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--auth-danger)]"
         >
           {serverError}
         </div>
@@ -72,9 +83,60 @@ export function RegisterForm({
       <form
         onSubmit={form.handleSubmit(onSubmit, onInvalid)}
         noValidate
-        className="mt-5 space-y-3.5"
+        method="post"
+        className="mt-4 space-y-3"
       >
-        <div className={staggerClass} style={staggerStyle?.(1)}>
+        <div className={`grid gap-3 sm:grid-cols-2 ${staggerClass}`} style={staggerStyle?.(1)}>
+          <AnimatedInput
+            id="auth-phone-register"
+            type="tel"
+            autoComplete="tel"
+            label="Phone number"
+            icon={<Phone size={18} strokeWidth={1.9} />}
+            valueText={phoneValue}
+            error={form.formState.errors.phone?.message}
+            {...phoneField}
+          />
+
+          <AnimatedInput
+            id="auth-email-register"
+            type="email"
+            autoComplete="email"
+            label="Email address"
+            icon={<Mail size={18} strokeWidth={1.9} />}
+            valueText={emailValue}
+            error={form.formState.errors.email?.message}
+            {...emailField}
+          />
+        </div>
+
+        <div className={`grid gap-3 sm:grid-cols-2 ${staggerClass}`} style={staggerStyle?.(2)}>
+          <AnimatedInput
+            id="auth-username-register"
+            type="text"
+            autoComplete="username"
+            label="Username"
+            icon={<AtSign size={18} strokeWidth={1.9} />}
+            valueText={usernameValue}
+            error={form.formState.errors.username?.message}
+            {...usernameField}
+          />
+
+          <AnimatedInput
+            id="auth-dob-register"
+            type="date"
+            autoComplete="bday"
+            max={todayIso}
+            min="1900-01-01"
+            label="Date of birth"
+            icon={<Calendar size={18} strokeWidth={1.9} />}
+            valueText={dobValue}
+            error={form.formState.errors.dateOfBirth?.message}
+            {...dobField}
+          />
+        </div>
+
+        <div className={staggerClass} style={staggerStyle?.(3)}>
           <AnimatedInput
             id="auth-fullname-register"
             type="text"
@@ -87,31 +149,7 @@ export function RegisterForm({
           />
         </div>
 
-        <div className={`grid gap-3.5 sm:grid-cols-2 ${staggerClass}`} style={staggerStyle?.(2)}>
-          <AnimatedInput
-            id="auth-email-register"
-            type="email"
-            autoComplete="email"
-            label="Email address"
-            icon={<Mail size={18} strokeWidth={1.9} />}
-            valueText={emailValue}
-            error={form.formState.errors.email?.message}
-            {...emailField}
-          />
-
-          <AnimatedInput
-            id="auth-phone-register"
-            type="tel"
-            autoComplete="tel"
-            label="Phone number"
-            icon={<Phone size={18} strokeWidth={1.9} />}
-            valueText={phoneValue}
-            error={form.formState.errors.phone?.message}
-            {...phoneField}
-          />
-        </div>
-
-        <div className={staggerClass} style={staggerStyle?.(3)}>
+        <div className={staggerClass} style={staggerStyle?.(4)}>
           <PasswordInput
             id="auth-password-register"
             autoComplete="new-password"
@@ -123,7 +161,17 @@ export function RegisterForm({
           />
         </div>
 
-        <div className={`pt-1 ${staggerClass}`} style={staggerStyle?.(4)}>
+        <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 text-[13px] font-medium text-[var(--auth-ink)] select-none">
+          <input
+            type="checkbox"
+            checked={savePassword}
+            onChange={(e) => onSavePasswordChange(e.target.checked)}
+            className="h-4 w-4 rounded border-[var(--auth-input-border)] accent-[#205DB8]"
+          />
+          <span>Save login password on this device</span>
+        </label>
+
+        <div className={staggerClass} style={staggerStyle?.(5)}>
           <AuthButton
             type="submit"
             label="Create account"
@@ -134,8 +182,8 @@ export function RegisterForm({
         </div>
 
         <div
-          className={`flex flex-wrap items-center justify-center gap-1.5 pt-1 text-[13.5px] ${staggerClass}`}
-          style={staggerStyle?.(5)}
+          className={`flex flex-wrap items-center justify-center gap-1.5 text-[13.5px] ${staggerClass}`}
+          style={staggerStyle?.(6)}
         >
           <span className="text-[var(--auth-muted)]">Already have an account?</span>
           <button

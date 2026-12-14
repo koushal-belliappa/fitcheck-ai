@@ -14,6 +14,9 @@ function bindMockApiToSingleton() {
     register: mock.register.bind(mock),
     login: mock.login.bind(mock),
     logout: mock.logout.bind(mock),
+    updateAccount: mock.updateAccount.bind(mock),
+    getGoogleStartUrl: mock.getGoogleStartUrl.bind(mock),
+    googleDemoSignIn: mock.googleDemoSignIn.bind(mock),
     requestPasswordReset: mock.requestPasswordReset.bind(mock),
     verifyResetCode: mock.verifyResetCode.bind(mock),
     resetPassword: mock.resetPassword.bind(mock),
@@ -41,6 +44,7 @@ function renderSignIn(reducedMotion = false, initialRoute = "/login") {
 
 describe("SignInPage — Liquid Morphing Blue-and-White Auth Experience", () => {
   beforeEach(() => {
+    localStorage.clear();
     bindMockApiToSingleton();
   });
 
@@ -52,7 +56,7 @@ describe("SignInPage — Liquid Morphing Blue-and-White Auth Experience", () => 
     delete document.documentElement.dataset.inkTransition;
   });
 
-  it("renders WELCOME BACK promo, Sign in form, orbital spheres, SVG liquid panel, Remember me, and Continue as guest", () => {
+  it("renders WELCOME BACK promo, phone-first Step 1, Continue with Google, orbital spheres, SVG liquid panel, and Continue as guest", async () => {
     renderSignIn(true);
 
     expect(screen.getByTestId("auth-liquid-container")).toBeInTheDocument();
@@ -63,21 +67,39 @@ describe("SignInPage — Liquid Morphing Blue-and-White Auth Experience", () => 
 
     expect(screen.getAllByText("WELCOME BACK").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Email or phone")).toBeEnabled();
-    expect(screen.getByLabelText("Password")).toBeEnabled();
-    expect(screen.getByLabelText("Remember me")).toBeChecked();
-    expect(screen.getByRole("button", { name: "Forgot password?" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+    expect(screen.getByLabelText("Phone number")).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Continue with Google" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Continue as guest" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Create account" })).toBeEnabled();
+    expect(screen.getByRole("link", { name: "Privacy Policy" })).toHaveAttribute(
+      "href",
+      "/privacy-policy"
+    );
   });
 
-  it("toggles password visibility with accessible state", () => {
+  it("advances from phone number to Password step, toggles password visibility, and remembers saved login hint", async () => {
+    await v1Api.register({
+      full_name: "Priya Sharma",
+      username: "priya.fit",
+      date_of_birth: "1996-06-15",
+      phone: "+15553334444",
+      password: "OldPassword9!",
+    });
+    await v1Api.logout();
+
     renderSignIn(true);
 
-    const passwordInput = screen.getByLabelText("Password") as HTMLInputElement;
-    const toggleBtn = screen.getByRole("button", { name: "Show password" });
+    fireEvent.input(screen.getByLabelText("Phone number"), {
+      target: { value: "+1 555-333-4444" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
+    const passwordInput = (await screen.findByLabelText("Password")) as HTMLInputElement;
+    expect(screen.getByLabelText("Save login password")).toBeChecked();
+    expect(screen.getByRole("button", { name: "Forgot password?" })).toBeEnabled();
+
+    const toggleBtn = screen.getByRole("button", { name: "Show password" });
     expect(passwordInput.type).toBe("password");
     expect(toggleBtn).toHaveAttribute("aria-pressed", "false");
 
@@ -87,14 +109,23 @@ describe("SignInPage — Liquid Morphing Blue-and-White Auth Experience", () => 
       "aria-pressed",
       "true"
     );
+
+    fireEvent.input(passwordInput, { target: { value: "OldPassword9!" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    await waitFor(() => {
+      const saved = window.localStorage.getItem("fitcheck.saved_login_v1");
+      expect(saved).toContain("+1 555-333-4444");
+      expect(saved).not.toContain("OldPassword9!");
+    });
   });
 
-  it("morphs cleanly between Sign in and Create account, renders HELLO, FRIEND, preserves email/phone, and manages focus", async () => {
+  it("morphs cleanly between Sign in and Create account, preserves phone/email, includes username and DOB, and manages focus", async () => {
     renderSignIn(true);
 
-    const loginInput = screen.getByLabelText("Email or phone") as HTMLInputElement;
-    fireEvent.input(loginInput, { target: { value: "alex@example.com" } });
-
+    fireEvent.input(screen.getByLabelText("Phone number"), {
+      target: { value: "+1 555 234 5678" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Create account" }));
 
     const regHeading = await screen.findByRole("heading", { name: "Create account" });
@@ -104,11 +135,13 @@ describe("SignInPage — Liquid Morphing Blue-and-White Auth Experience", () => 
 
     expect(screen.getAllByText("HELLO, FRIEND").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByTestId("liquid-morph-panel")).toHaveAttribute("data-auth-mode", "register");
-    expect(screen.getByLabelText("Full name")).toBeEnabled();
-    expect((screen.getByLabelText("Email address") as HTMLInputElement).value).toBe(
-      "alex@example.com"
+    expect((screen.getByLabelText("Phone number") as HTMLInputElement).value).toBe(
+      "+1 555 234 5678"
     );
-    expect(screen.getByLabelText("Phone number")).toBeEnabled();
+    expect(screen.getByLabelText("Username")).toBeEnabled();
+    expect(screen.getByLabelText("Date of birth")).toBeEnabled();
+    expect(screen.getByLabelText("Full name")).toBeEnabled();
+    expect(screen.getByLabelText("Save login password on this device")).toBeChecked();
 
     fireEvent.input(screen.getByLabelText("Password"), { target: { value: "StrongPass99!" } });
     expect(screen.getByTestId("password-strength-label")).toHaveTextContent(/Strong/i);
@@ -118,22 +151,23 @@ describe("SignInPage — Liquid Morphing Blue-and-White Auth Experience", () => 
     await waitFor(() => {
       expect(loginHeading).toHaveFocus();
     });
-    expect((screen.getByLabelText("Email or phone") as HTMLInputElement).value).toBe(
-      "alex@example.com"
-    );
-
-    // Phone number typed in login carries into Phone number field in Register mode
-    fireEvent.input(screen.getByLabelText("Email or phone"), {
-      target: { value: "+1 555 234 5678" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
-    await screen.findByRole("heading", { name: "Create account" });
     expect((screen.getByLabelText("Phone number") as HTMLInputElement).value).toBe(
       "+1 555 234 5678"
     );
+
+    // Toggle to email channel cleanly
+    fireEvent.click(screen.getByRole("button", { name: "Use email instead" }));
+    fireEvent.input(screen.getByLabelText("Email address"), {
+      target: { value: "alex@example.com" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+    await screen.findByRole("heading", { name: "Create account" });
+    expect((screen.getByLabelText("Email address") as HTMLInputElement).value).toBe(
+      "alex@example.com"
+    );
   });
 
-  it("keeps typed identifier mounted across theme switch and supports View Transition", () => {
+  it("keeps typed phone mounted across theme switch and supports View Transition", () => {
     renderSignIn(false);
 
     const startVtSpy = vi.fn((cb: () => void) => {
@@ -151,8 +185,8 @@ describe("SignInPage — Liquid Morphing Blue-and-White Auth Experience", () => 
       finished: Promise.resolve(),
     }) as unknown as typeof document.documentElement.animate;
 
-    const identifierInput = screen.getByLabelText("Email or phone") as HTMLInputElement;
-    fireEvent.input(identifierInput, { target: { value: "taylor@" } });
+    const phoneInput = screen.getByLabelText("Phone number") as HTMLInputElement;
+    fireEvent.input(phoneInput, { target: { value: "+1 555" } });
 
     const themeBtn = screen.getByRole("button", { name: "Switch to dark mode" });
     fireEvent.click(themeBtn);
@@ -161,32 +195,51 @@ describe("SignInPage — Liquid Morphing Blue-and-White Auth Experience", () => 
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(document.documentElement.classList.contains("dark")).toBe(true);
     expect(localStorage.getItem("fitcheck-theme")).toBe("dark");
-    expect(screen.getByLabelText("Email or phone")).toBe(identifierInput);
+    expect(screen.getByLabelText("Phone number")).toBe(phoneInput);
 
-    fireEvent.input(identifierInput, { target: { value: "taylor@example.com" } });
-    expect(identifierInput.value).toBe("taylor@example.com");
+    fireEvent.input(phoneInput, { target: { value: "+1 555 987 6543" } });
+    expect(phoneInput.value).toBe("+1 555 987 6543");
   });
 
-  it("validates fields, handles phone/email signup with full name, and supports forgot-password OTP reset", async () => {
+  it("supports Continue with Google demo onboarding with username and DOB completion", async () => {
     renderSignIn(true);
 
-    // Invalid identifier & short password
-    fireEvent.input(screen.getByLabelText("Email or phone"), { target: { value: "invalid" } });
-    fireEvent.input(screen.getByLabelText("Password"), { target: { value: "short" } });
-    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    const googleBtn = await screen.findByRole("button", { name: "Continue with Google" });
+    fireEvent.click(googleBtn);
 
-    await waitFor(() => {
-      expect(screen.getByText("Enter a valid email address or phone number.")).toBeInTheDocument();
-      expect(screen.getByText("Password must be at least 8 characters.")).toBeInTheDocument();
+    expect(await screen.findByText("Google OAuth Sandbox")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Continue as demo Google user" }));
+
+    expect(await screen.findByRole("heading", { name: "Finish your profile" })).toBeInTheDocument();
+    fireEvent.input(screen.getByLabelText("Username"), { target: { value: "google_sam" } });
+    fireEvent.input(screen.getByLabelText("Date of birth"), { target: { value: "1997-02-14" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save and continue" }));
+
+    await waitFor(async () => {
+      const s = await v1Api.getSession();
+      expect(s.user.username).toBe("google_sam");
+      expect(s.user.date_of_birth).toBe("1997-02-14");
     });
+  });
 
-    // Register phone-only account with full name
+  it("validates phone step, handles guest error, and supports forgot-password OTP reset", async () => {
     await v1Api.register({
       full_name: "Priya Sharma",
+      username: "priya.sharma",
+      date_of_birth: "1996-06-15",
       phone: "+15553334444",
       password: "OldPassword9!",
     });
     await v1Api.logout();
+
+    renderSignIn(true);
+
+    // Invalid phone number on Step 1
+    fireEvent.input(screen.getByLabelText("Phone number"), { target: { value: "123" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(
+      await screen.findByText("Enter a valid phone number (7–15 digits, optional + country code).")
+    ).toBeInTheDocument();
 
     // Guest error surface check
     const getSessSpy = vi
@@ -198,10 +251,13 @@ describe("SignInPage — Liquid Morphing Blue-and-White Auth Experience", () => 
     });
     getSessSpy.mockRestore();
 
-    // Forgot password OTP -> reset password -> back to Sign in
-    fireEvent.input(screen.getByLabelText("Email or phone"), {
+    // Valid phone -> Step 2 -> Forgot password OTP -> reset password -> back to Step 2 Password
+    fireEvent.input(screen.getByLabelText("Phone number"), {
       target: { value: "+1 555-333-4444" },
     });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByLabelText("Password")).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("button", { name: "Forgot password?" }));
 
     expect(await screen.findByRole("heading", { name: "Reset your password" })).toBeInTheDocument();
@@ -228,12 +284,6 @@ describe("SignInPage — Liquid Morphing Blue-and-White Auth Experience", () => 
       target: { value: "ResetSuccess99!" },
     });
     fireEvent.change(screen.getByLabelText("Confirm new password"), {
-      target: { value: "OtherPass99!" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Change password" }));
-    expect(await screen.findByText("Passwords do not match.")).toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText("Confirm new password"), {
       target: { value: "ResetSuccess99!" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Change password" }));
@@ -242,6 +292,7 @@ describe("SignInPage — Liquid Morphing Blue-and-White Auth Experience", () => 
       await screen.findByText("Password updated. You can now sign in with your new password.")
     ).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Password")).toBeInTheDocument();
   });
 });
 

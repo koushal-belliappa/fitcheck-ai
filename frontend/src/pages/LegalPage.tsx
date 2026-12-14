@@ -7,12 +7,11 @@ export type LegalPageKind = "terms" | "privacy" | "contact" | "forgot-password" 
 
 const COPY: Record<LegalPageKind, { title: string; subtitle: string; body: string[] }> = {
   privacy: {
-    title: "Privacy & Data Rights",
-    subtitle: "Purpose-limited garment sizing and automatic photo cleanup.",
+    title: "Privacy Policy",
+    subtitle:
+      "Transparent handling of your account profile, measurements, credentials, and temporary photos.",
     body: [
-      "Size matching compares your numeric measurements against the garment chart and review signals. Your chest number is stored only inside profiles you choose to save.",
-      "Optional virtual try-on strips EXIF metadata before processing, never uses photos for model training, and deletes temporary photos automatically upon completion or within 1 hour.",
-      "Public share links publish only the brand, item title, recommended tag, and chart range — never photos, emails, or body measurements.",
+      "FitCheck AI uses deterministic sizing math from brand size charts, fit preferences, and verified reviews to recommend a garment size.",
     ],
   },
   terms: {
@@ -128,12 +127,98 @@ export default function LegalPage({ kind }: { kind: LegalPageKind }) {
             ))}
           </div>
 
+          {kind === "privacy" && (
+            <div className="mt-6 space-y-5 border-t border-[var(--line)] pt-5">
+              <div>
+                <h2 className="font-display text-[20px] font-bold text-[var(--ink)]">
+                  1. Information we collect
+                </h2>
+                <p className="mt-1.5 text-[14.5px] leading-relaxed text-[var(--muted)]">
+                  When you register or update{" "}
+                  <Link
+                    to="/settings"
+                    className="font-semibold text-[var(--forest)] underline underline-offset-4"
+                  >
+                    Account Settings
+                  </Link>
+                  , we store your phone number or email, unique username, date of birth (to confirm
+                  eligibility), optional saved measurement profiles, brand-size notes, and
+                  recommendation feedback. Guest sessions store workspace items temporarily under
+                  your browser cookie until expiry.
+                </p>
+              </div>
+
+              <div>
+                <h2 className="font-display text-[20px] font-bold text-[var(--ink)]">
+                  2. Passwords, Google Sign-In &amp; saved device hints
+                </h2>
+                <p className="mt-1.5 text-[14.5px] leading-relaxed text-[var(--muted)]">
+                  Account passwords are hashed on the server with unique per-user salts and are
+                  never stored in plaintext or written to browser local storage. When you check{" "}
+                  <strong>Save login password</strong>, FitCheck AI uses your browser&rsquo;s native
+                  password manager and stores only a non-secret phone/email reminder hint on this
+                  device. If you choose <strong>Continue with Google</strong>, we request only your
+                  verified Google email and display name and never read private Drive or Gmail
+                  content.
+                </p>
+              </div>
+
+              <div>
+                <h2 className="font-display text-[20px] font-bold text-[var(--ink)]">
+                  3. Virtual try-on photos &amp; automatic 1-hour expiry
+                </h2>
+                <p className="mt-1.5 text-[14.5px] leading-relaxed text-[var(--muted)]">
+                  Uploading a photo is completely optional and requires explicit per-upload consent.
+                  We validate framing, strip EXIF camera/location metadata, process the preview
+                  strictly for the requested garment try-on, never use your photos for AI model
+                  training, and purge temporary images automatically within 1 hour (or immediately
+                  when you click delete).
+                </p>
+              </div>
+
+              <div>
+                <h2 className="font-display text-[20px] font-bold text-[var(--ink)]">
+                  4. Essential cookies &amp; security tokens
+                </h2>
+                <p className="mt-1.5 text-[14.5px] leading-relaxed text-[var(--muted)]">
+                  FitCheck AI uses HTTP-only, SameSite=Lax session cookies and CSRF tokens strictly
+                  to keep your active cart/fit workspace and signed-in session secure. We do not run
+                  third-party advertising pixels or cross-site behavioral trackers.
+                </p>
+              </div>
+
+              <div>
+                <h2 className="font-display text-[20px] font-bold text-[var(--ink)]">
+                  5. Share links &amp; your data rights
+                </h2>
+                <p className="mt-1.5 text-[14.5px] leading-relaxed text-[var(--muted)]">
+                  Public share links include only the product brand, item title, recommended tag,
+                  and chart evidence — never photos, emails, phone numbers, dates of birth, or body
+                  measurements. You can revoke share links, update your password or identity in{" "}
+                  <Link
+                    to="/settings"
+                    className="font-semibold text-[var(--forest)] underline underline-offset-4"
+                  >
+                    Settings
+                  </Link>
+                  , export your account JSON, or permanently delete your account below at any time.
+                </p>
+              </div>
+            </div>
+          )}
+
           <div className="mt-6 flex flex-wrap gap-3">
             <Link
               to="/app"
               className="inline-flex h-[48px] items-center rounded-[12px] bg-[var(--forest)] px-5 text-[14px] font-semibold text-[var(--forest-ink)]"
             >
               Open Workspace
+            </Link>
+            <Link
+              to="/settings"
+              className="inline-flex h-[48px] items-center rounded-[12px] border border-[var(--line)] bg-[var(--paper)] px-5 text-[14px] font-semibold text-[var(--ink)]"
+            >
+              Account Settings
             </Link>
             <Link
               to="/"

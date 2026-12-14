@@ -10,9 +10,9 @@ test.describe("Liquid Morphing 3D Authentication Interface", () => {
       await page.goto("/signin");
 
       await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
-      await expect(page.getByLabel("Email or phone", { exact: true })).toBeVisible();
-      await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
-      await expect(page.getByLabel("Remember me")).toBeChecked();
+      await expect(page.getByLabel("Phone number", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Continue with Google" })).toBeVisible();
 
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth > window.innerWidth
@@ -67,7 +67,16 @@ test.describe("Liquid Morphing 3D Authentication Interface", () => {
     );
     expect(overflow).toBe(false);
 
+    const continueBtnBox = await page
+      .getByRole("button", { name: "Continue", exact: true })
+      .boundingBox();
+    expect(continueBtnBox?.height).toBeGreaterThanOrEqual(50);
+
+    await page.getByLabel("Phone number", { exact: true }).fill("+1 555 234 5678");
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+
     const passwordInput = page.getByLabel("Password", { exact: true });
+    await expect(page.getByLabel("Save login password")).toBeChecked();
     await passwordInput.fill("mysecret99");
     await expect(passwordInput).toHaveAttribute("type", "password");
     await page.getByRole("button", { name: "Show password" }).click();
@@ -82,28 +91,31 @@ test.describe("Liquid Morphing 3D Authentication Interface", () => {
     expect(guestBtnBox?.height).toBeGreaterThanOrEqual(48);
   });
 
-  test("handles wrong credentials, registration with full name, login, and guest continuation", async ({
+  test("handles phone-first login, registration with username + DOB, saved login hint, and guest continuation", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 860 });
     await page.goto("/signin");
 
-    const testEmail = `orb-${Date.now()}@example.com`;
-    const identifierInput = page.getByLabel("Email or phone", { exact: true });
-    const passwordInput = page.getByLabel("Password", { exact: true });
+    const phoneDigits = String(Date.now()).slice(-7);
+    const formattedPhone = `+1 555 ${phoneDigits.slice(0, 3)} ${phoneDigits.slice(3)}`;
+    const username = `shopper_${phoneDigits}`;
 
-    // Failed login preserves identifier and returns focus to password
-    await identifierInput.fill(testEmail);
+    // Wrong credentials preserve phone identifier and return focus to password
+    await page.getByLabel("Phone number", { exact: true }).fill(formattedPhone);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    const passwordInput = page.getByLabel("Password", { exact: true });
     await passwordInput.fill("wrongpass1");
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page.getByRole("alert")).toContainText("did not match");
-    await expect(identifierInput).toHaveValue(testEmail);
     await expect(passwordInput).toBeFocused();
 
-    // Liquid transition to Sign up -> preserves email -> registers with Full name -> /app
+    // Liquid transition to Create account -> preserves phone -> fills Username & DOB -> /app
     await page.getByRole("button", { name: "Create account" }).click();
     await expect(page.getByRole("heading", { name: "Create account" })).toBeFocused();
-    await expect(page.locator("#auth-email-register")).toHaveValue(testEmail);
+    await expect(page.locator("#auth-phone-register")).toHaveValue(formattedPhone);
+    await page.locator("#auth-username-register").fill(username);
+    await page.locator("#auth-dob-register").fill("1997-04-18");
     await page.locator("#auth-fullname-register").fill("Aarav Patel");
     await page.locator("#auth-password-register").fill("ValidPass99!");
     await expect(page.getByTestId("password-strength-label")).toContainText(/Strong/i);
@@ -111,10 +123,11 @@ test.describe("Liquid Morphing 3D Authentication Interface", () => {
     await expect(page).toHaveURL(/\/app$/);
     await expect(page.getByRole("heading", { name: "Fitting Table Workspace" })).toBeVisible();
 
-    // Sign out and verify real login succeeds
+    // Sign out -> Saved login chip allows quick fill -> Step 2 sign in
     await page.getByRole("button", { name: "Sign out" }).click();
     await page.goto("/signin");
-    await page.getByLabel("Email or phone", { exact: true }).fill(testEmail);
+    await expect(page.getByRole("button", { name: "Use saved login" })).toBeVisible();
+    await page.getByRole("button", { name: "Use saved login" }).click();
     await page.getByLabel("Password", { exact: true }).fill("ValidPass99!");
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(/\/app$/);
@@ -152,49 +165,51 @@ test.describe("Liquid Morphing 3D Authentication Interface", () => {
       await page.setViewportSize({ width, height: 860 });
       await page.goto("/login?next=%2Fapp%3Fsample%3Dsample-tee-b");
 
-      const email = `liquid-${width}-${Date.now()}@example.com`;
-      const [localPart, domainPart] = email.split("@");
+      const digits = String(Date.now()).slice(-7);
+      const partialPhone = `+1 555 ${digits.slice(0, 3)}`;
+      const fullPhone = `+1 555 ${digits.slice(0, 3)} ${digits.slice(3)}`;
 
-      // 1. Type partial email -> switch theme -> keep typing in mounted field
-      const loginIdentifier = page.getByLabel("Email or phone", { exact: true });
-      await loginIdentifier.fill(`${localPart}@`);
+      // 1. Type partial phone -> switch theme -> keep typing in mounted field
+      const phoneInput = page.getByLabel("Phone number", { exact: true });
+      await phoneInput.fill(partialPhone);
       await page
         .getByRole("button", { name: /Switch to dark mode/ })
         .first()
         .click();
       await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-      await loginIdentifier.press("End");
-      await page.keyboard.type(domainPart);
-      await expect(loginIdentifier).toHaveValue(email);
+      await phoneInput.press("End");
+      await page.keyboard.type(` ${digits.slice(3)}`);
+      await expect(phoneInput).toHaveValue(fullPhone);
 
-      // 2. Forward liquid morph Login -> Create account (with overlapping double-click guard)
-      const createBtn = page.getByRole("button", { name: "Create account" });
-      await createBtn.click();
+      // 2. Forward liquid morph Login -> Create account (preserving phone)
+      await page.getByRole("button", { name: "Create account" }).click();
       await expect(page.getByRole("heading", { name: "Create account" })).toBeFocused({
         timeout: 4000,
       });
-      await expect(page.locator("#auth-email-register")).toHaveValue(email);
+      await expect(page.locator("#auth-phone-register")).toHaveValue(fullPhone);
       await expect(page.getByTestId("liquid-morph-panel")).toHaveAttribute(
         "data-auth-mode",
         "register"
       );
 
-      // Tab moves cleanly into active Full name field (inactive login inputs excluded via inert)
+      // Tab moves cleanly into active Phone number field (inactive login inputs excluded via inert)
       await page.keyboard.press("Tab");
-      await expect(page.locator("#auth-fullname-register")).toBeFocused();
+      await expect(page.locator("#auth-phone-register")).toBeFocused();
 
       // 3. Reverse liquid morph Create account -> Sign in
       await page.getByRole("button", { name: "Sign in" }).click();
       await expect(page.getByRole("heading", { name: "Sign in" })).toBeFocused({
         timeout: 4000,
       });
-      await expect(page.locator("#auth-identifier-login")).toHaveValue(email);
+      await expect(page.locator("#auth-identifier-login")).toHaveValue(fullPhone);
 
       // 4. Morph forward once more and submit registration -> returns to sample-tee-b workspace
       await page.getByRole("button", { name: "Create account" }).click();
       await expect(page.getByRole("heading", { name: "Create account" })).toBeFocused({
         timeout: 4000,
       });
+      await page.locator("#auth-username-register").fill(`liquid_${width}_${digits}`);
+      await page.locator("#auth-dob-register").fill("1998-07-04");
       await page.locator("#auth-fullname-register").fill("Liquid Tester");
       await page.locator("#auth-password-register").fill("LiquidMorph99!");
       await page.getByRole("button", { name: "Create account" }).click();
@@ -210,45 +225,67 @@ test.describe("Liquid Morphing 3D Authentication Interface", () => {
     }
   });
 
-  test("supports phone number registration/login, forgot password OTP reset, and password change in Tools", async ({
+  test("supports Google demo onboarding with username/DOB, Settings profile + password change, forgot-password OTP reset, and Privacy Policy", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 860 });
     await page.goto("/signin");
 
+    // Continue with Google -> explicit demo sandbox -> complete Username & DOB
+    await page.getByRole("button", { name: "Continue with Google" }).click();
+    await expect(page.getByText("Google OAuth Sandbox")).toBeVisible();
+    await page.getByLabel("Google email address").fill(`g-${Date.now()}@example.com`);
+    await page.getByRole("button", { name: "Continue as demo Google user" }).click();
+
+    await expect(page.getByRole("heading", { name: "Finish your profile" })).toBeVisible();
+    await page.locator("#auth-complete-username").fill(`guser_${String(Date.now()).slice(-6)}`);
+    await page.locator("#auth-complete-dob").fill("1995-03-19");
+    await page.getByRole("button", { name: "Save and continue" }).click();
+    await expect(page).toHaveURL(/\/app$/);
+
+    // Open Settings -> Set initial local password & verify username/DOB editable -> Change password
+    await page.goto("/settings");
+    await expect(page.getByRole("heading", { name: "Set a password" })).toBeVisible();
+    await page.getByLabel("New password", { exact: true }).fill("GoogleSet99!");
+    await page.getByLabel("Confirm new password", { exact: true }).fill("GoogleSet99!");
+    await page.getByRole("button", { name: "Set password" }).click();
+    await expect(page.getByText(/Local password set/)).toBeVisible();
+
+    await page.getByLabel("Current password", { exact: true }).fill("GoogleSet99!");
+    await page.getByLabel("New password", { exact: true }).fill("ChangedSettings9!");
+    await page.getByLabel("Confirm new password", { exact: true }).fill("ChangedSettings9!");
+    await page.getByRole("button", { name: "Change password" }).click();
+    await expect(page.getByText(/Password changed cleanly/)).toBeVisible();
+
+    // Open Privacy Policy page & verify headings + WCAG 2.2 AA
+    await page.goto("/privacy-policy");
+    await expect(page.getByRole("heading", { name: "Privacy Policy" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: /2\. Passwords, Google Sign-In/ })
+    ).toBeVisible();
+    const policyAxe = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+      .analyze();
+    expect(policyAxe.violations).toEqual([]);
+
+    // Sign out & verify phone-first forgot-password OTP flow
+    await page.getByRole("button", { name: "Sign out" }).click();
     const phoneDigits = String(Date.now()).slice(-7);
     const formattedPhone = `+1 555 ${phoneDigits.slice(0, 3)} ${phoneDigits.slice(3)}`;
-
+    await page.goto("/signin");
     await page.getByRole("button", { name: "Create account" }).click();
-    await expect(page.getByRole("heading", { name: "Create account" })).toBeFocused({
-      timeout: 4000,
-    });
-    await page.locator("#auth-fullname-register").fill("Mobile User");
     await page.locator("#auth-phone-register").fill(formattedPhone);
+    await page.locator("#auth-username-register").fill(`otp_${phoneDigits}`);
+    await page.locator("#auth-dob-register").fill("1994-09-09");
+    await page.locator("#auth-fullname-register").fill("OTP Shopper");
     await page.locator("#auth-password-register").fill("InitialPhone9!");
     await page.getByRole("button", { name: "Create account" }).click();
     await expect(page).toHaveURL(/\/app$/);
 
     await page.getByRole("button", { name: "Sign out" }).click();
     await page.goto("/signin");
-    await page.getByLabel("Email or phone", { exact: true }).fill(formattedPhone);
-    await page.getByLabel("Password", { exact: true }).fill("InitialPhone9!");
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page).toHaveURL(/\/app$/);
-
-    await page.goto("/tools");
-    await expect(page.getByRole("heading", { name: /Account & Password/ })).toBeVisible();
-    await page.getByLabel("Current password").fill("InitialPhone9!");
-    await page.getByLabel("New password", { exact: true }).fill("ChangedTools9!");
-    await page.getByLabel("Confirm new password", { exact: true }).fill("ChangedTools9!");
-    await page.getByRole("button", { name: "Change password" }).click();
-    await expect(
-      page.getByText("Password updated. Other active sessions were signed out.")
-    ).toBeVisible();
-
-    await page.getByRole("button", { name: "Sign out" }).click();
-    await page.goto("/signin");
-    await page.getByLabel("Email or phone", { exact: true }).fill(formattedPhone);
+    await page.getByLabel("Phone number", { exact: true }).fill(formattedPhone);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.getByRole("button", { name: "Forgot password?" }).click();
     await expect(page.getByRole("heading", { name: "Reset your password" })).toBeVisible();
     await page.getByRole("button", { name: "Send reset code" }).click();

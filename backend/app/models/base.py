@@ -66,6 +66,24 @@ def ensure_schema_compatibility(engine: Engine) -> None:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE products ADD COLUMN garment_data_b64 TEXT"))
 
+    if "users" in table_names:
+        user_cols = {col["name"] for col in inspector.get_columns("users")}
+        with engine.begin() as conn:
+            if "username" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN username VARCHAR(40)"))
+            if "date_of_birth" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN date_of_birth VARCHAR(10)"))
+            if "auth_provider" not in user_cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE users ADD COLUMN auth_provider VARCHAR(24) "
+                        "NOT NULL DEFAULT 'password'"
+                    )
+                )
+            conn.execute(
+                text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username ON users (username)")
+            )
+
 
 def build_session_factory(engine: Engine) -> sessionmaker:
     return sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
