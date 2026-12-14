@@ -361,6 +361,27 @@ components:
         chart_status:
           type: string
           enum: [ready, needs_chart, needs_confirmation, unsupported]
+        details:
+          type: ["object", "null"]
+          properties:
+            source_url:
+              type: [string, "null"]
+            retailer_name:
+              type: [string, "null"]
+            price_text:
+              type: [string, "null"]
+            description:
+              type: [string, "null"]
+            material:
+              type: [string, "null"]
+            rating_text:
+              type: [string, "null"]
+            gallery_urls:
+              type: array
+              items:
+                type: string
+            fetch_note:
+              type: [string, "null"]
         required_measurements:
           type: array
           items:

@@ -130,6 +130,17 @@ class ChartPreviewSchema(BaseModel):
     rows: list[ChartRowSchema]
 
 
+class ProductDetailsSchema(BaseModel):
+    source_url: str | None = None
+    retailer_name: str | None = None
+    price_text: str | None = None
+    description: str | None = None
+    material: str | None = None
+    rating_text: str | None = None
+    gallery_urls: list[str] = Field(default_factory=list)
+    fetch_note: str | None = None
+
+
 class ProductSummary(BaseModel):
     product_id: str
     title: str
@@ -158,6 +169,7 @@ class ProductSummary(BaseModel):
     provenance: dict[str, str] | None = None
     stock_by_size: dict[str, bool] | None = None
     chart_preview: ChartPreviewSchema | None = None
+    details: ProductDetailsSchema | None = None
 
 
 class ResolveProductRequest(BaseModel):

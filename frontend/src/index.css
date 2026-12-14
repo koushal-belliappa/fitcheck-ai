@@ -627,3 +627,177 @@ html.theme-crossfade *::after {
     stroke-dashoffset: 0 !important;
   }
 }
+
+/* Android & iOS mobile touch ergonomics, safe areas, and no-zoom input rules */
+html {
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior-y: contain;
+}
+
+button,
+a,
+label,
+[role="button"],
+[role="tab"],
+[role="radio"] {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+.pb-safe {
+  padding-bottom: max(0.65rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
+/* Smoked-glass & emerald liquid UI buttons and navigation pills */
+.liquid-pill-track {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(18, 61, 50, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 8px 24px -12px rgba(18, 61, 50, 0.18);
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+}
+
+:where([data-theme="dark"], .dark) .liquid-pill-track {
+  background: rgba(24, 30, 28, 0.78);
+  border-color: rgba(141, 190, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 12px 28px -10px rgba(0, 0, 0, 0.55);
+}
+
+.liquid-btn {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  transition:
+    transform 240ms cubic-bezier(0.22, 1.32, 0.36, 1),
+    box-shadow 240ms ease,
+    background-color 200ms ease,
+    border-color 200ms ease,
+    color 180ms ease;
+}
+
+.liquid-btn::after {
+  content: "";
+  position: absolute;
+  inset: -40% -25%;
+  pointer-events: none;
+  background: linear-gradient(
+    115deg,
+    transparent 28%,
+    rgba(255, 255, 255, 0.24) 48%,
+    transparent 68%
+  );
+  transform: translateX(-120%) skewX(-16deg);
+  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 0;
+}
+
+.liquid-btn:hover::after,
+.liquid-btn:focus-visible::after {
+  transform: translateX(120%) skewX(-16deg);
+}
+
+.liquid-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.liquid-btn > * {
+  position: relative;
+  z-index: 1;
+}
+
+.liquid-btn-primary {
+  background: linear-gradient(135deg, #164b3e 0%, #123d32 55%, #0c2c24 100%);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 10px 22px -10px rgba(18, 61, 50, 0.55);
+}
+
+.liquid-btn-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    0 14px 26px -10px rgba(18, 61, 50, 0.68);
+}
+
+:where([data-theme="dark"], .dark) .liquid-btn-primary {
+  background: linear-gradient(135deg, #5ccbb5 0%, #4fb8a3 58%, #3da18d 100%);
+  color: #0b1f1a;
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 10px 24px -10px rgba(79, 184, 163, 0.45);
+}
+
+.liquid-btn-glass {
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 4px 12px -8px rgba(24, 33, 30, 0.2);
+  backdrop-filter: blur(10px) saturate(130%);
+  -webkit-backdrop-filter: blur(10px) saturate(130%);
+}
+
+.liquid-btn-glass:hover:not(:disabled) {
+  background: var(--mist);
+  border-color: rgba(18, 61, 50, 0.25);
+  transform: translateY(-1px);
+}
+
+.liquid-btn-glass[data-active="true"] {
+  background: linear-gradient(135deg, #164b3e 0%, #123d32 100%);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 8px 18px -8px rgba(18, 61, 50, 0.55);
+}
+
+:where([data-theme="dark"], .dark) .liquid-btn-glass {
+  background: rgba(24, 29, 27, 0.76);
+  border-color: var(--line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+:where([data-theme="dark"], .dark) .liquid-btn-glass:hover:not(:disabled) {
+  background: rgba(42, 54, 49, 0.9);
+  border-color: rgba(79, 184, 163, 0.35);
+}
+
+:where([data-theme="dark"], .dark) .liquid-btn-glass[data-active="true"] {
+  background: linear-gradient(135deg, #5ccbb5 0%, #4fb8a3 100%);
+  color: #0b1f1a;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    0 8px 18px -8px rgba(79, 184, 163, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .liquid-btn,
+  .liquid-btn::after {
+    transition: none !important;
+    transform: none !important;
+  }
+  .liquid-btn::after {
+    display: none;
+  }
+}

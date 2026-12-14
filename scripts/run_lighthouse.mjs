@@ -22,10 +22,11 @@ const MIME_TYPES = {
   ".png": "image/png",
   ".woff2": "font/woff2",
   ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
 };
 
-const COMPRESSIBLE_EXTS = new Set([".html", ".js", ".css", ".svg", ".json", ".txt"]);
+const COMPRESSIBLE_EXTS = new Set([".html", ".js", ".css", ".svg", ".json", ".webmanifest", ".txt"]);
 
 const CSP_HEADER =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'self';";
@@ -33,6 +34,27 @@ const CSP_HEADER =
 function startStaticServer() {
   const server = http.createServer((req, res) => {
     const rawUrl = (req.url || "/").split("?")[0];
+    if (rawUrl === "/api/v1/session" && (req.method === "GET" || req.method === "HEAD")) {
+      res.writeHead(200, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+      });
+      res.end(
+        JSON.stringify({
+          authenticated: false,
+          user: {
+            id: "guest-preview",
+            email: null,
+            display_name: "Guest",
+            is_guest: true,
+          },
+          csrf_token: "static-preview-csrf",
+          google_signin_mode: "disabled",
+          google_client_configured: false,
+        })
+      );
+      return;
+    }
     const posixPath = path.posix.normalize(rawUrl.replace(/\\/g, "/")).replace(/^(\.\.\/)+/, "");
     const routeFile =
       posixPath === "/"

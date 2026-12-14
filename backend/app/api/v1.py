@@ -77,6 +77,7 @@ from app.schemas.v1 import (
     ForgotPasswordResponse,
     GoogleDemoAuthRequest,
     ManualProductRequest,
+    ProductDetailsSchema,
     ProductSummary,
     ProfileCreateRequest,
     ProfileResponse,
@@ -755,7 +756,28 @@ def _product_to_summary(row: ProductRow) -> ProductSummary:
             source=chart_data.get("source", row.source_kind),
             rows=rows_typed,
         )
-    provenance = json.loads(row.provenance_json) if row.provenance_json else None
+    raw_prov = json.loads(row.provenance_json) if row.provenance_json else None
+    provenance: dict[str, str] | None = None
+    details: ProductDetailsSchema | None = None
+    if isinstance(raw_prov, dict):
+        provenance = {k: str(v) for k, v in raw_prov.items() if k != "details" and v is not None}
+        raw_details = raw_prov.get("details")
+        if isinstance(raw_details, dict):
+            details = ProductDetailsSchema(
+                source_url=raw_details.get("source_url") or row.url,
+                retailer_name=raw_details.get("retailer_name"),
+                price_text=raw_details.get("price_text"),
+                description=raw_details.get("description"),
+                material=raw_details.get("material"),
+                rating_text=raw_details.get("rating_text"),
+                gallery_urls=list(raw_details.get("gallery_urls") or []),
+                fetch_note=raw_details.get("fetch_note"),
+            )
+    if details is None and (row.url or row.is_sample):
+        details = ProductDetailsSchema(
+            source_url=row.url,
+            retailer_name=row.brand,
+        )
     stock_by_size = json.loads(row.stock_json) if row.stock_json else None
     return ProductSummary(
         product_id=row.id,
@@ -774,6 +796,7 @@ def _product_to_summary(row: ProductRow) -> ProductSummary:
         provenance=provenance,
         stock_by_size=stock_by_size,
         chart_preview=chart_preview,
+        details=details,
     )
 
 
@@ -1917,6 +1940,9 @@ def resolve_product(
 
     imported = fetch_permitted_retailer_product(body.url, settings=settings, variant=body.variant)
     now = _utcnow()
+    prov_bundle: dict[str, object] = dict(imported.provenance)
+    if imported.details:
+        prov_bundle["details"] = imported.details
 
     # Reuse public 7-day cache for ready/unsupported/confirmation public imports
     if imported.chart_status in {"ready", "needs_confirmation", "unsupported"}:
@@ -1933,12 +1959,17 @@ def resolve_product(
             return _product_to_summary(cached)
 
         row_id = cached.id if cached else f"prod-{secrets.token_hex(8)}"
+        resolved_img_url = (
+            f"/api/v1/products/{row_id}/image" if imported.image_bytes_b64 else imported.image_url
+        )
         if cached:
             cached.title = imported.title
             cached.brand = imported.brand
             cached.variant = imported.variant
             cached.category = imported.category
-            cached.image_url = imported.image_url
+            cached.image_url = resolved_img_url
+            if imported.image_bytes_b64:
+                cached.garment_data_b64 = imported.image_bytes_b64
             cached.chart_status = imported.chart_status
             cached.tryon_supported = imported.tryon_supported
             cached.chart_version += 1
@@ -1946,7 +1977,7 @@ def resolve_product(
             cached.stock_json = (
                 json.dumps(imported.stock_by_size) if imported.stock_by_size else None
             )
-            cached.provenance_json = json.dumps(imported.provenance)
+            cached.provenance_json = json.dumps(prov_bundle)
             cached.observed_at = imported.observed_at
             cached.cached_until = now + timedelta(days=7)
             db.commit()
@@ -1963,7 +1994,8 @@ def resolve_product(
             brand=imported.brand,
             variant=imported.variant,
             category=imported.category,
-            image_url=imported.image_url,
+            image_url=resolved_img_url,
+            garment_data_b64=imported.image_bytes_b64,
             chart_status=imported.chart_status,
             source_kind="retailer_import",
             tryon_supported=imported.tryon_supported,
@@ -1971,7 +2003,7 @@ def resolve_product(
             chart_version=1,
             chart_json=json.dumps(imported.chart) if imported.chart else None,
             stock_json=json.dumps(imported.stock_by_size) if imported.stock_by_size else None,
-            provenance_json=json.dumps(imported.provenance),
+            provenance_json=json.dumps(prov_bundle),
             observed_at=imported.observed_at,
             cached_until=now + timedelta(days=7),
         )
@@ -1982,8 +2014,12 @@ def resolve_product(
         return _product_to_summary(public_row)
 
     # Needs manual chart or screenshot fallback -> isolate strictly in private session/user store
+    private_id = f"prod-{secrets.token_hex(8)}"
+    private_img_url = (
+        f"/api/v1/products/{private_id}/image" if imported.image_bytes_b64 else imported.image_url
+    )
     private_row = ProductRow(
-        id=f"prod-{secrets.token_hex(8)}",
+        id=private_id,
         owner_session_id=sess.id,
         owner_user_id=sess.user_id if not sess.is_guest else None,
         canonical_key=None,
@@ -1992,7 +2028,8 @@ def resolve_product(
         brand=imported.brand,
         variant=imported.variant,
         category=imported.category,
-        image_url=imported.image_url,
+        image_url=private_img_url,
+        garment_data_b64=imported.image_bytes_b64,
         chart_status=imported.chart_status,
         source_kind="retailer_import",
         tryon_supported=imported.category in TRYON_ELIGIBLE_CATEGORIES,
@@ -2000,7 +2037,7 @@ def resolve_product(
         chart_version=1,
         chart_json=None,
         stock_json=json.dumps(imported.stock_by_size) if imported.stock_by_size else None,
-        provenance_json=json.dumps(imported.provenance),
+        provenance_json=json.dumps(prov_bundle),
         observed_at=imported.observed_at,
         cached_until=None,
     )
@@ -2175,7 +2212,7 @@ def get_product_image(
     return Response(
         content=base64.b64decode(product.garment_data_b64),
         media_type="image/jpeg",
-        headers={"Cache-Control": "no-store, private"},
+        headers={"Cache-Control": "private, max-age=3600"},
     )
 
 

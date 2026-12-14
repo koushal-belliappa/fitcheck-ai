@@ -109,6 +109,17 @@ export interface ChartPreview {
   rows: ChartRowSpec[];
 }
 
+export interface ProductDetails {
+  source_url?: string | null;
+  retailer_name?: string | null;
+  price_text?: string | null;
+  description?: string | null;
+  material?: string | null;
+  rating_text?: string | null;
+  gallery_urls?: string[];
+  fetch_note?: string | null;
+}
+
 export interface ProductSummary {
   product_id: string;
   title: string;
@@ -123,6 +134,7 @@ export interface ProductSummary {
   is_sample: boolean;
   stock_by_size?: Record<string, boolean> | null;
   chart_preview: ChartPreview | null;
+  details?: ProductDetails | null;
 }
 
 export interface ChartDraftResponse {
@@ -1302,19 +1314,43 @@ class MockV1ApiClient implements V1ApiClient {
         422
       );
     }
+    const isDress = lower.includes("dress") || lower.includes("gown");
+    const isShoes = lower.includes("shoe") || lower.includes("sneaker") || lower.includes("boot");
+    const isTrousers =
+      lower.includes("pant") || lower.includes("jean") || lower.includes("trouser");
+    const detectedCategory: ProductCategory = isShoes
+      ? "shoes"
+      : isDress
+        ? "dress"
+        : isTrousers
+          ? "trousers"
+          : "tshirt";
     const id = `prod-${Math.random().toString(36).slice(2, 9)}`;
     const item: ProductSummary = {
       product_id: id,
       title: `${host} ${slug}`,
       brand: host,
       variant: variant?.trim() || "Standard",
-      image_url: null,
+      category: detectedCategory,
+      image_url: isDress ? "/brand/sample-dress.svg" : null,
       chart_status: "needs_chart",
-      required_measurements: ["chest"],
+      required_measurements: isShoes
+        ? ["foot_length"]
+        : isDress
+          ? ["chest", "waist", "hip", "length"]
+          : isTrousers
+            ? ["waist", "hip", "inseam"]
+            : ["chest"],
       source_kind: "retailer_import",
-      tryon_supported: false,
+      tryon_supported: detectedCategory !== "shoes",
       is_sample: false,
       chart_preview: null,
+      details: {
+        source_url: trimmed,
+        retailer_name: host,
+        description: `Imported link details for ${host} ${slug}.`,
+        gallery_urls: isDress ? ["/brand/sample-dress.svg"] : [],
+      },
     };
     this.products.set(id, item);
     return item;

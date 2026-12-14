@@ -235,6 +235,7 @@ export function MeasurementsPanel({
               <input
                 id="chest-input"
                 type="number"
+                inputMode="decimal"
                 step="0.1"
                 min={unit === "cm" ? 50 : 20}
                 max={unit === "cm" ? 180 : 72}
@@ -286,13 +287,14 @@ export function MeasurementsPanel({
                 <input
                   id={`${dim}-input`}
                   type="number"
+                  inputMode="decimal"
                   step="0.1"
                   min={unit === "cm" ? meta.minCm : Math.round(meta.minCm / 2.54)}
                   max={unit === "cm" ? meta.maxCm : Math.round(meta.maxCm / 2.54)}
                   value={extraMeasurements[dim] ?? ""}
                   onChange={(e) => onExtraMeasurementChange?.(dim, e.target.value)}
                   placeholder={unit === "cm" ? meta.placeholderCm : meta.placeholderIn}
-                  className="tabular-nums h-[48px] flex-1 rounded-[12px] border border-[var(--field-border)] bg-[var(--paper)] px-4 text-[15px] font-semibold text-[var(--ink)]"
+                  className="tabular-nums h-[48px] flex-1 rounded-[12px] border border-[var(--field-border)] bg-[var(--paper)] px-4 text-[16px] font-semibold text-[var(--ink)]"
                 />
                 <span className="inline-flex h-[48px] min-w-[52px] items-center justify-center rounded-[12px] border border-[var(--line)] bg-[var(--paper)] text-[14px] font-bold text-[var(--muted)]">
                   {unit}
@@ -381,7 +383,7 @@ export function MeasurementsPanel({
         <button
           type="submit"
           disabled={!product || product.chart_status !== "ready" || calculating}
-          className="flex h-[52px] w-full cursor-pointer items-center justify-center rounded-[14px] bg-[var(--forest)] px-6 text-[15px] font-semibold text-[var(--forest-ink)] transition-colors hover:bg-[var(--forest-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+          className="liquid-btn liquid-btn-primary flex h-[52px] w-full cursor-pointer items-center justify-center rounded-[14px] px-6 text-[15px] font-semibold disabled:cursor-not-allowed disabled:opacity-50"
         >
           {calculating
             ? "Calculating size…"

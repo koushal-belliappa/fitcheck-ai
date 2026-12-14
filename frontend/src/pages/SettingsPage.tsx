@@ -2,7 +2,11 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { Eye, EyeOff } from "lucide-react";
 import { AppShell } from "../components/AppShell";
-import { FitProfileIcon } from "../components/icons/FitCheckIcons";
+import {
+  AccountDetailsIcon,
+  PrivacyPolicyIcon,
+  SettingsIcon,
+} from "../components/icons/FitCheckIcons";
 import { normalizeEmailInput, normalizePhoneInput } from "../lib/authValidation";
 import {
   normalizeUsernameInput,
@@ -204,7 +208,7 @@ export default function SettingsPage() {
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <p className="inline-flex items-center gap-2 text-[12px] font-semibold tracking-wider text-[var(--forest)] uppercase">
-                <FitProfileIcon size={16} />
+                <SettingsIcon size={16} active />
                 <span>Account Settings</span>
               </p>
               <h1 className="font-display mt-1 text-[34px] font-bold">
@@ -216,9 +220,10 @@ export default function SettingsPage() {
             </div>
             <Link
               to="/privacy-policy"
-              className="inline-flex min-h-[44px] items-center rounded-[12px] border border-[var(--line)] bg-[var(--paper)] px-4 text-[14px] font-semibold text-[var(--ink)] hover:bg-[var(--mist)]"
+              className="liquid-btn liquid-btn-glass inline-flex min-h-[44px] items-center gap-1.5 rounded-[12px] px-4 text-[14px] font-semibold"
             >
-              Privacy Policy
+              <PrivacyPolicyIcon size={16} />
+              <span>Privacy Policy</span>
             </Link>
           </div>
         </div>
@@ -260,12 +265,17 @@ export default function SettingsPage() {
           <>
             {/* Profile Details: Username, DOB, Name, Phone, Email */}
             <section
+              id="account-details"
               aria-labelledby="settings-profile-heading"
-              className="rounded-[18px] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--card-shadow)] sm:p-8"
+              className="scroll-mt-24 rounded-[18px] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--card-shadow)] sm:p-8"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 id="settings-profile-heading" className="font-display text-[24px] font-bold">
-                  Identity &amp; Birthdate
+                <h2
+                  id="settings-profile-heading"
+                  className="font-display inline-flex items-center gap-2 text-[24px] font-bold"
+                >
+                  <AccountDetailsIcon size={22} active />
+                  <span>Identity &amp; Birthdate</span>
                 </h2>
                 <span className="rounded-full bg-[var(--mist)] px-3 py-1 text-[12px] font-semibold text-[var(--forest)]">
                   {session?.user.auth_provider === "google"

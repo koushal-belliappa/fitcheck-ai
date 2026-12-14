@@ -1373,3 +1373,92 @@ def test_google_demo_auth_profile_completion_and_set_password(tmp_path: Path) ->
     assert loc.startswith("https://accounts.google.com/o/oauth2/v2/auth")
     assert "prompt=select_account" in loc
     assert "https%3A%2F%2Ffitcheck-ai-tau.vercel.app%2Fapi%2Fv1%2Fauth%2Fgoogle%2Fcallback" in loc
+
+
+def test_retailer_url_extracts_full_details_and_caches_product_image(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import httpx
+
+    item_png = _png_bytes(400, 520)
+    rich_html = """
+    <html><head>
+      <title>Heavyweight Linen Overshirt — North Loom</title>
+      <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "Product",
+        "name": "Heavyweight Linen Overshirt",
+        "brand": {"@type": "Brand", "name": "North Loom"},
+        "description": "Breathable garment-washed European flax overshirt with horn buttons.",
+        "material": "100% Organic Flax Linen",
+        "color": "Deep Moss",
+        "image": ["https://northloom.example/images/overshirt-front.png"],
+        "aggregateRating": {"@type": "AggregateRating", "ratingValue": "4.7", "reviewCount": 86},
+        "offers": [
+          {"@type": "Offer", "name": "S", "priceCurrency": "USD", "price": "78.00", "availability": "https://schema.org/InStock"},
+          {"@type": "Offer", "name": "M", "priceCurrency": "USD", "price": "78.00", "availability": "https://schema.org/InStock"},
+          {"@type": "Offer", "name": "L", "priceCurrency": "USD", "price": "78.00", "availability": "https://schema.org/OutOfStock"}
+        ]
+      }
+      </script>
+    </head><body></body></html>
+    """
+
+    orig_get = httpx.Client.get
+
+    def fake_get(
+        self: httpx.Client, url: object, *args: object, **kwargs: object
+    ) -> httpx.Response:
+        target = str(url)
+        if target == "https://northloom.example/products/linen-overshirt":
+            return httpx.Response(
+                status_code=200,
+                headers={"content-type": "text/html; charset=utf-8"},
+                text=rich_html,
+                request=httpx.Request("GET", target),
+            )
+        if target == "https://northloom.example/images/overshirt-front.png":
+            return httpx.Response(
+                status_code=200,
+                headers={"content-type": "image/png"},
+                content=item_png,
+                request=httpx.Request("GET", target),
+            )
+        return orig_get(self, url, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(
+        "socket.getaddrinfo", lambda host, port: [(2, 1, 6, "", ("93.184.216.34", 0))]
+    )
+    monkeypatch.setattr(httpx.Client, "get", fake_get)
+
+    client, _ = _make_client(
+        tmp_path,
+        page_fetcher_provider="http",
+        allowed_retailer_hosts=["*"],
+    )
+    csrf = str(_init_session(client)["csrf_token"])
+
+    resolved = client.post(
+        "/api/v1/products/resolve",
+        headers={"X-CSRF-Token": csrf},
+        json={"url": "https://northloom.example/products/linen-overshirt"},
+    )
+    assert resolved.status_code == 200
+    data = resolved.json()
+    assert data["title"] == "Heavyweight Linen Overshirt"
+    assert data["brand"] == "North Loom"
+    assert data["variant"] == "Deep Moss"
+    assert data["image_url"] == f"/api/v1/products/{data['product_id']}/image"
+    assert data["stock_by_size"] == {"S": True, "M": True, "L": False}
+    assert data["details"]["price_text"] == "$78.00"
+    assert data["details"]["material"] == "100% Organic Flax Linen"
+    assert "European flax overshirt" in data["details"]["description"]
+    assert data["details"]["rating_text"] == "4.7 / 5 (86 reviews)"
+    assert data["details"]["gallery_urls"] == [
+        "https://northloom.example/images/overshirt-front.png"
+    ]
+
+    cached_img = client.get(data["image_url"])
+    assert cached_img.status_code == 200
+    assert cached_img.headers["content-type"] == "image/jpeg"

@@ -292,4 +292,71 @@ describe("AppHomePage end-to-end flows", () => {
 
     capSpy.mockRestore();
   });
+
+  it("renders full imported product details card, image gallery, and all 5 liquid navigation destinations", async () => {
+    const resolveSpy = vi.spyOn(v1Api, "resolveProduct").mockResolvedValue({
+      product_id: "prod-rich-1",
+      title: "Garment-Washed Linen Overshirt",
+      brand: "North Loom",
+      variant: "Deep Moss",
+      category: "shirt",
+      image_url: "/brand/sample-tee-a.svg",
+      chart_status: "needs_chart",
+      required_measurements: ["chest"],
+      source_kind: "retailer_import",
+      tryon_supported: true,
+      is_sample: false,
+      stock_by_size: { S: true, M: true, L: false },
+      chart_preview: null,
+      details: {
+        source_url: "https://northloom.example/products/linen-overshirt",
+        retailer_name: "North Loom",
+        price_text: "$78.00",
+        description: "Breathable European flax overshirt with matte buttons.",
+        material: "100% Organic Linen",
+        rating_text: "4.7 / 5 (86 reviews)",
+        gallery_urls: ["/brand/sample-tee-a.svg", "/brand/sample-tee-b.svg"],
+        fetch_note: null,
+      },
+    });
+
+    renderWorkspace("/app");
+    await screen.findByText(/Sample Tee A — Evergreen Cotton Crew/);
+
+    fireEvent.change(screen.getByLabelText("Shopping product link"), {
+      target: { value: "https://northloom.example/products/linen-overshirt" },
+    });
+    fireEvent.submit(screen.getByLabelText("Shopping product link").closest("form")!);
+
+    await screen.findByText("Garment-Washed Linen Overshirt");
+    const card = screen.getByTestId("imported-product-card");
+    expect(card).toHaveTextContent("Garment-Washed Linen Overshirt");
+    expect(card).toHaveTextContent("$78.00");
+    expect(card).toHaveTextContent("100% Organic Linen");
+    expect(card).toHaveTextContent("4.7 / 5 (86 reviews)");
+    expect(card).toHaveTextContent("Breathable European flax overshirt");
+
+    // Gallery switcher switches displayed item photo cleanly
+    fireEvent.click(screen.getByRole("button", { name: "View item photo 2" }));
+    expect(
+      (screen.getByAltText("Garment-Washed Linen Overshirt") as HTMLImageElement).getAttribute(
+        "src"
+      )
+    ).toBe("/brand/sample-tee-b.svg");
+
+    // All 5 custom navigation symbols / links present
+    expect(screen.getAllByRole("link", { name: "Workspace" }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole("link", { name: "Personal tools" }).length).toBeGreaterThanOrEqual(
+      1
+    );
+    expect(screen.getAllByRole("link", { name: "Settings" }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole("link", { name: "Privacy Policy" }).length).toBeGreaterThanOrEqual(
+      1
+    );
+    expect(screen.getAllByRole("link", { name: "Account details" }).length).toBeGreaterThanOrEqual(
+      1
+    );
+
+    resolveSpy.mockRestore();
+  });
 });

@@ -290,10 +290,10 @@ export default function FrontPage() {
         </section>
 
         {/* Mobile thumb-reach sticky bottom CTA inside main (never hides desktop hero CTA) */}
-        <div className="sticky bottom-0 z-30 border-t border-[var(--line)] bg-[var(--paper)]/95 p-3 backdrop-blur-md md:hidden">
+        <div className="pb-safe sticky bottom-0 z-30 border-t border-[var(--line)] bg-[var(--paper)]/95 px-3 pt-3 backdrop-blur-md md:hidden">
           <Link
             to="/app"
-            className="flex h-[52px] w-full items-center justify-center gap-2 rounded-[14px] bg-[var(--forest)] px-5 text-[15px] font-semibold text-[var(--forest-ink)] shadow-sm"
+            className="liquid-btn liquid-btn-primary flex h-[52px] w-full items-center justify-center gap-2 rounded-[14px] px-5 text-[15px] font-semibold shadow-sm"
           >
             <FindSizeIcon size={18} />
             <span>Find my size</span>

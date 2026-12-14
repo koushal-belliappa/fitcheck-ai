@@ -1,4 +1,5 @@
-import { useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import { ExternalLink, Sparkles } from "lucide-react";
 import { FindSizeIcon } from "../icons/FitCheckIcons";
 import {
   v1Api,
@@ -148,6 +149,13 @@ export function ProductIntakePanel({
   const [editCategory, setEditCategory] = useState<ProductCategory>("tshirt");
   const [scanning, setScanning] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [selectedGalleryUrl, setSelectedGalleryUrl] = useState<string | null>(null);
+  const [imgErrorUrl, setImgErrorUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedGalleryUrl(null);
+    setImgErrorUrl(null);
+  }, [product?.product_id, product?.image_url]);
   const [scanWarnings, setScanWarnings] = useState<string[]>([]);
   const [chartKind, setChartKind] = useState<ChartKind>("garment");
   const [chartUnit, setChartUnit] = useState<UnitSystem>("cm");
@@ -324,16 +332,16 @@ export function ProductIntakePanel({
           <button
             type="button"
             onClick={() => handleLoadSample("sample-tee-a")}
-            className="inline-flex min-h-[44px] cursor-pointer items-center rounded-[10px] border border-[var(--line)] bg-[var(--paper)] px-3 text-[13px] font-semibold text-[var(--ink)] hover:bg-[var(--mist)]"
+            className="liquid-btn liquid-btn-glass inline-flex min-h-[44px] cursor-pointer items-center rounded-[12px] px-3.5 text-[13px] font-semibold"
           >
-            Load Sample Tee A
+            <span>Load Sample Tee A</span>
           </button>
           <button
             type="button"
             onClick={() => handleLoadSample("sample-tee-b")}
-            className="inline-flex min-h-[44px] cursor-pointer items-center rounded-[10px] border border-[var(--line)] bg-[var(--paper)] px-3 text-[13px] font-semibold text-[var(--ink)] hover:bg-[var(--mist)]"
+            className="liquid-btn liquid-btn-glass inline-flex min-h-[44px] cursor-pointer items-center rounded-[12px] px-3.5 text-[13px] font-semibold"
           >
-            Load Sample Tee B
+            <span>Load Sample Tee B</span>
           </button>
         </div>
       </div>
@@ -349,14 +357,14 @@ export function ProductIntakePanel({
           value={urlValue}
           onChange={(e) => onUrlChange(e.target.value)}
           placeholder="Paste a shopping URL (e.g. https://shop.example.org/products/heavy-crew-tee)"
-          className="h-[52px] min-w-0 flex-1 rounded-[12px] border border-[var(--field-border)] bg-[var(--paper)] px-4 text-[15px] text-[var(--ink)]"
+          className="h-[52px] min-w-0 flex-1 rounded-[12px] border border-[var(--field-border)] bg-[var(--paper)] px-4 text-[16px] text-[var(--ink)]"
         />
         <button
           type="submit"
           disabled={resolving}
-          className="inline-flex h-[52px] cursor-pointer items-center justify-center rounded-[14px] bg-[var(--forest)] px-5 text-[14px] font-semibold text-[var(--forest-ink)] hover:bg-[var(--forest-hover)] disabled:opacity-60"
+          className="liquid-btn liquid-btn-primary inline-flex h-[52px] cursor-pointer items-center justify-center rounded-[14px] px-6 text-[14px] font-semibold disabled:opacity-60"
         >
-          {resolving ? "Importing…" : "Import link"}
+          <span>{resolving ? "Importing…" : "Import link"}</span>
         </button>
       </form>
 
@@ -441,87 +449,221 @@ export function ProductIntakePanel({
         </form>
       )}
 
-      {/* Selected garment summary card */}
+      {/* Selected garment summary card with full image gallery & extracted details */}
       {product && (
-        <div className="mt-5 rounded-[14px] border border-[var(--line)] bg-[var(--paper)] p-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex items-start gap-3">
-              {product.image_url && (
-                <img
-                  src={product.image_url}
-                  alt={product.title}
-                  width={56}
-                  height={72}
-                  className="h-[72px] w-[56px] shrink-0 rounded-[8px] border border-[var(--line)] bg-[var(--surface)] object-cover"
-                />
-              )}
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {product.is_sample && (
-                    <span className="rounded-[6px] bg-[var(--marigold)] px-2 py-0.5 text-[11px] font-bold text-[var(--marigold-ink)] uppercase">
-                      SAMPLE
-                    </span>
-                  )}
-                  <span className="rounded-[6px] border border-[var(--line)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-semibold uppercase text-[var(--muted)]">
-                    {(product.category ?? "tshirt").replace("_", " ")}
-                  </span>
-                  <span className="text-[13px] font-semibold text-[var(--muted)]">
-                    {product.brand} · {product.variant}
-                  </span>
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${
-                      product.chart_status === "ready"
-                        ? "bg-[var(--mist)] text-[var(--forest)]"
-                        : "bg-[var(--warn-bg)] text-[var(--warn-text)]"
-                    }`}
-                  >
-                    {product.chart_status === "ready"
-                      ? "Chart ready"
-                      : product.chart_status === "needs_confirmation"
-                        ? "Confirm chart units & basis"
-                        : "Needs chart"}
-                  </span>
-                </div>
-                <h3 className="mt-1 text-[18px] font-bold text-[var(--ink)]">{product.title}</h3>
-                <p className="text-[13px] text-[var(--muted)]">
-                  Source: {product.source_kind.replace("_", " ")} · Measurements needed:{" "}
-                  {product.required_measurements.map((d) => d.replace("_", " ")).join(", ")}
-                </p>
-              </div>
-            </div>
+        <div
+          data-testid="imported-product-card"
+          className="mt-5 rounded-[16px] border border-[var(--line)] bg-[var(--paper)] p-4 sm:p-5"
+        >
+          {(() => {
+            const gallery = [
+              ...(product.image_url ? [product.image_url] : []),
+              ...(product.details?.gallery_urls ?? []).filter((g) => g !== product.image_url),
+            ].slice(0, 4);
+            const activeSrc = selectedGalleryUrl ?? product.image_url ?? gallery[0] ?? null;
+            const showPhoto = Boolean(activeSrc && imgErrorUrl !== activeSrc);
+            const sourceUrl = product.details?.source_url;
+            const hasExternalLink = Boolean(
+              sourceUrl && sourceUrl.startsWith("http") && !sourceUrl.includes("sample.fitcheck")
+            );
+            const stockEntries = Object.entries(product.stock_by_size ?? {});
 
-            <div className="flex flex-wrap items-center gap-2">
-              {!product.is_sample && product.tryon_supported && (
-                <label className="inline-flex min-h-[40px] cursor-pointer items-center rounded-[10px] border border-[var(--line)] bg-[var(--surface)] px-3 text-[12px] font-semibold hover:bg-[var(--mist)]">
-                  <span>
-                    {uploadingPhoto
-                      ? "Uploading…"
-                      : product.image_url
-                        ? "Replace item photo"
-                        : "Upload item photo"}
-                  </span>
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    onChange={handleProductPhotoUpload}
-                    className="sr-only"
-                  />
-                </label>
-              )}
-              {!product.is_sample && product.chart_status === "ready" && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    syncEditorForProduct(product);
-                    setEditingChart((v) => !v);
-                  }}
-                  className="inline-flex min-h-[44px] cursor-pointer items-center rounded-[10px] border border-[var(--line)] bg-[var(--surface)] px-3 text-[13px] font-semibold"
-                >
-                  {editingChart ? "Hide chart editor" : "Edit chart"}
-                </button>
-              )}
-            </div>
-          </div>
+            return (
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+                {/* Product image & gallery switcher */}
+                <div className="flex flex-row items-start gap-2.5 sm:flex-col">
+                  {showPhoto ? (
+                    <img
+                      src={activeSrc!}
+                      alt={product.title}
+                      referrerPolicy="no-referrer"
+                      onError={() => setImgErrorUrl(activeSrc)}
+                      width={120}
+                      height={160}
+                      className="h-[144px] w-[108px] shrink-0 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] object-cover shadow-xs sm:h-[168px] sm:w-[126px]"
+                    />
+                  ) : (
+                    <div
+                      aria-label="No item photo loaded"
+                      className="flex h-[144px] w-[108px] shrink-0 flex-col items-center justify-center rounded-[12px] border border-dashed border-[var(--field-border)] bg-[var(--surface)] px-2 text-center text-[11px] font-medium text-[var(--muted)] sm:h-[168px] sm:w-[126px]"
+                    >
+                      <Sparkles size={18} className="mb-1.5 text-[var(--forest)]" />
+                      <span>Upload photo for preview</span>
+                    </div>
+                  )}
+
+                  {gallery.length > 1 && (
+                    <div className="flex flex-col gap-1.5 sm:flex-row">
+                      {gallery.map((thumb, idx) => (
+                        <button
+                          key={thumb}
+                          type="button"
+                          onClick={() => {
+                            setImgErrorUrl(null);
+                            setSelectedGalleryUrl(thumb);
+                          }}
+                          aria-label={`View item photo ${idx + 1}`}
+                          className={`h-10 w-8 cursor-pointer overflow-hidden rounded-[6px] border ${
+                            activeSrc === thumb
+                              ? "border-[var(--forest)] ring-2 ring-[var(--forest)]/30"
+                              : "border-[var(--line)] opacity-75 hover:opacity-100"
+                          }`}
+                        >
+                          <img
+                            src={thumb}
+                            alt=""
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Complete extracted product details */}
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {product.is_sample && (
+                      <span className="rounded-[6px] bg-[var(--marigold)] px-2 py-0.5 text-[11px] font-bold text-[var(--marigold-ink)] uppercase">
+                        SAMPLE
+                      </span>
+                    )}
+                    <span className="rounded-[6px] border border-[var(--line)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-semibold uppercase text-[var(--muted)]">
+                      {(product.category ?? "tshirt").replace("_", " ")}
+                    </span>
+                    <span className="text-[13px] font-semibold text-[var(--muted)]">
+                      {product.brand} · {product.variant}
+                    </span>
+                    {product.details?.price_text && (
+                      <span
+                        data-testid="imported-product-price"
+                        className="rounded-full bg-[var(--surface)] px-2.5 py-0.5 text-[12px] font-bold text-[var(--ink)] ring-1 ring-[var(--line)]"
+                      >
+                        {product.details.price_text}
+                      </span>
+                    )}
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${
+                        product.chart_status === "ready"
+                          ? "bg-[var(--mist)] text-[var(--forest)]"
+                          : "bg-[var(--warn-bg)] text-[var(--warn-text)]"
+                      }`}
+                    >
+                      {product.chart_status === "ready"
+                        ? "Chart ready"
+                        : product.chart_status === "needs_confirmation"
+                          ? "Confirm chart units & basis"
+                          : "Needs chart"}
+                    </span>
+                  </div>
+
+                  <h3 className="mt-1.5 text-[19px] leading-snug font-bold text-[var(--ink)]">
+                    {product.title}
+                  </h3>
+
+                  {product.details?.description && (
+                    <p
+                      data-testid="imported-product-description"
+                      className="mt-1.5 text-[13.5px] leading-relaxed text-[var(--ink)]/90"
+                    >
+                      {product.details.description}
+                    </p>
+                  )}
+
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[12.5px]">
+                    {product.details?.material && (
+                      <span className="rounded-[8px] border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 font-medium text-[var(--ink)]">
+                        Fabric: {product.details.material}
+                      </span>
+                    )}
+                    {product.details?.rating_text && (
+                      <span className="rounded-[8px] border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 font-medium text-[var(--ink)]">
+                        Rating: {product.details.rating_text}
+                      </span>
+                    )}
+                    {hasExternalLink && (
+                      <a
+                        href={sourceUrl!}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-[8px] px-2 font-semibold text-[var(--forest)] underline underline-offset-4"
+                      >
+                        <span>{product.details?.retailer_name || "Store page"}</span>
+                        <ExternalLink size={13} aria-hidden="true" />
+                      </a>
+                    )}
+                  </div>
+
+                  {stockEntries.length > 0 && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                      <span className="text-[12px] font-semibold text-[var(--muted)]">
+                        Detected sizes:
+                      </span>
+                      {stockEntries.map(([lbl, avail]) => (
+                        <span
+                          key={lbl}
+                          className={`rounded-[6px] border px-2 py-0.5 text-[11.5px] font-semibold ${
+                            avail
+                              ? "border-[var(--forest)]/30 bg-[var(--mist)] text-[var(--forest)]"
+                              : "border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] line-through"
+                          }`}
+                        >
+                          {lbl}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <p className="mt-2 text-[12.5px] text-[var(--muted)]">
+                    Source: {product.source_kind.replace("_", " ")} · Measurements needed:{" "}
+                    {product.required_measurements.map((d) => d.replace("_", " ")).join(", ")}
+                  </p>
+
+                  {product.details?.fetch_note && (
+                    <p
+                      role="status"
+                      className="mt-2.5 rounded-[10px] bg-[var(--warn-bg)] px-3 py-2 text-[12.5px] font-medium text-[var(--warn-text)]"
+                    >
+                      {product.details.fetch_note}
+                    </p>
+                  )}
+
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    {!product.is_sample && product.tryon_supported && (
+                      <label className="liquid-btn liquid-btn-glass inline-flex min-h-[44px] cursor-pointer items-center rounded-[12px] px-3.5 text-[13px] font-semibold">
+                        <span>
+                          {uploadingPhoto
+                            ? "Uploading…"
+                            : product.image_url
+                              ? "Replace item photo"
+                              : "Upload item photo"}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          onChange={handleProductPhotoUpload}
+                          className="sr-only"
+                        />
+                      </label>
+                    )}
+                    {!product.is_sample && product.chart_status === "ready" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          syncEditorForProduct(product);
+                          setEditingChart((v) => !v);
+                        }}
+                        className="liquid-btn liquid-btn-glass inline-flex min-h-[44px] cursor-pointer items-center rounded-[12px] px-3.5 text-[13px] font-semibold"
+                      >
+                        <span>{editingChart ? "Hide chart editor" : "Edit chart"}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {product.chart_preview && product.chart_preview.rows.length > 0 && !editingChart && (
             <div className="mt-4 border-t border-[var(--line)] pt-3">

@@ -84,4 +84,41 @@ test.describe("FitCheck Full Shopper & Account Workspace Flow", () => {
       page.getByRole("heading", { name: "Sign in to access saved tools" })
     ).toBeVisible();
   });
+
+  test("mobile (Android/iPhone 390px) shows frosted bottom dock with all 5 symbols, 16px no-zoom inputs, and full imported item details", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/app?sample=sample-tee-a");
+
+    await expect(page.getByTestId("imported-product-card")).toBeVisible();
+
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth
+    );
+    expect(overflow).toBe(false);
+
+    // Ensure inputs remain >= 16px on mobile to prevent iOS Safari focus auto-zoom
+    const urlInputFontSize = await page
+      .locator("#workspace-url-input")
+      .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    expect(urlInputFontSize).toBeGreaterThanOrEqual(16);
+
+    const dock = page.getByRole("navigation", { name: "Mobile navigation dock" });
+    await expect(dock).toBeVisible();
+    for (const label of [
+      "Workspace",
+      "Personal tools",
+      "Settings",
+      "Privacy Policy",
+      "Account details",
+    ]) {
+      await expect(dock.getByRole("link", { name: label })).toBeVisible();
+    }
+
+    const axeResults = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+      .analyze();
+    expect(axeResults.violations).toEqual([]);
+  });
 });

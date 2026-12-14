@@ -1,0 +1,47 @@
+{
+  "name": "FitCheck AI",
+  "short_name": "FitCheck",
+  "description": "Find the size that actually fits. Compare garment charts, reviews, and optional virtual previews.",
+  "start_url": "/app",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#123D32",
+  "background_color": "#F5F1E8",
+  "icons": [
+    {
+      "src": "/brand/apple-touch-icon-180.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "/brand/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/brand/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Workspace",
+      "short_name": "Workspace",
+      "url": "/app"
+    },
+    {
+      "name": "Personal tools",
+      "short_name": "Tools",
+      "url": "/tools"
+    },
+    {
+      "name": "Settings",
+      "short_name": "Settings",
+      "url": "/settings"
+    }
+  ]
+}

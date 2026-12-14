@@ -317,3 +317,95 @@ export function PhoneCallIcon({
     </SvgFrame>
   );
 }
+
+/**
+ * Workspace: cutting mat frame holding a tailored garment silhouette that snaps brighter when active.
+ */
+export function WorkspaceIcon({ size = 20, className = "", active = false }: IconProps) {
+  return (
+    <SvgFrame size={size} className={`group ${className}`}>
+      <rect x="3" y="3.5" width="18" height="17" rx="3" />
+      <path
+        d="M9 7.5L6.5 9.5L7.8 12.2L9.2 11.5V17H14.8V11.5L16.2 12.2L17.5 9.5L15 7.5Q12 9.2 9 7.5Z"
+        className={`transition-transform duration-200 ease-out motion-reduce:transition-none ${
+          active ? "scale-[1.03]" : "group-hover:scale-[1.03]"
+        }`}
+        style={{ transformOrigin: "12px 12px" }}
+      />
+    </SvgFrame>
+  );
+}
+
+/**
+ * Personal tools: dual tailor ruler & stitched profile tag that shifts cleanly on hover/active.
+ */
+export function PersonalToolsIcon({ size = 20, className = "", active = false }: IconProps) {
+  return (
+    <SvgFrame size={size} className={`group ${className}`}>
+      <rect x="3.5" y="4" width="6.5" height="16" rx="1.75" />
+      <path d="M7.5 8H10M7.5 12H10M7.5 16H10" />
+      <path
+        d="M13 6H19.5C20.05 6 20.5 6.45 20.5 7V18.5L16.75 16L13 18.5V7C13 6.45 13.45 6 14 6Z"
+        className={`transition-transform duration-200 ease-out motion-reduce:transition-none ${
+          active ? "-translate-y-0.5" : "group-hover:-translate-y-0.5"
+        }`}
+      />
+    </SvgFrame>
+  );
+}
+
+/**
+ * Settings: dial cog that rotates gently on hover or when active.
+ */
+export function SettingsIcon({ size = 20, className = "", active = false }: IconProps) {
+  return (
+    <SvgFrame size={size} className={`group ${className}`}>
+      <g
+        className={`transition-transform duration-300 ease-out motion-reduce:transition-none ${
+          active ? "rotate-30" : "group-hover:rotate-30"
+        }`}
+        style={{ transformOrigin: "12px 12px" }}
+      >
+        <circle cx="12" cy="12" r="3.2" />
+        <path d="M12 3.2V5.2M12 18.8V20.8M3.2 12H5.2M18.8 12H20.8M5.8 5.8L7.2 7.2M16.8 16.8L18.2 18.2M18.2 5.8L16.8 7.2M7.2 16.8L5.8 18.2" />
+      </g>
+    </SvgFrame>
+  );
+}
+
+/**
+ * Privacy Policy: stitched fabric shield with integrated security lock check.
+ */
+export function PrivacyPolicyIcon({ size = 20, className = "", active = false }: IconProps) {
+  return (
+    <SvgFrame size={size} className={`group ${className}`}>
+      <path d="M12 3L4.5 6.2V11.6C4.5 16.1 7.7 20 12 21.2C16.3 20 19.5 16.1 19.5 11.6V6.2L12 3Z" />
+      <path
+        d="M9.2 12.1L11.2 14.1L15 10.1"
+        className={`transition-transform duration-200 ease-out motion-reduce:transition-none ${
+          active ? "scale-105" : "group-hover:scale-105"
+        }`}
+        style={{ transformOrigin: "12px 12px" }}
+      />
+    </SvgFrame>
+  );
+}
+
+/**
+ * Account details: stitched identity card with shopper silhouette & verified profile lines.
+ */
+export function AccountDetailsIcon({ size = 20, className = "", active = false }: IconProps) {
+  return (
+    <SvgFrame size={size} className={`group ${className}`}>
+      <rect x="3" y="4.5" width="18" height="15" rx="3" />
+      <circle cx="9.2" cy="10.2" r="2.1" />
+      <path d="M6.2 15.5C6.8 13.7 11.6 13.7 12.2 15.5" />
+      <path
+        d="M14.5 10H18M14.5 13.5H17.2"
+        className={`transition-opacity duration-200 motion-reduce:transition-none ${
+          active ? "opacity-100" : "opacity-65 group-hover:opacity-100"
+        }`}
+      />
+    </SvgFrame>
+  );
+}

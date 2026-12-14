@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { FindSizeIcon, FitProfileIcon } from "./icons/FitCheckIcons";
+import {
+  AccountDetailsIcon,
+  FindSizeIcon,
+  PersonalToolsIcon,
+  PrivacyPolicyIcon,
+  SettingsIcon,
+  WorkspaceIcon,
+} from "./icons/FitCheckIcons";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
 
@@ -80,7 +87,7 @@ export function FrontHeader() {
           <Logo variant="lockup" size={compact ? 26 : 30} />
         </Link>
 
-        <nav aria-label="Primary sections" className="hidden items-center gap-5 lg:flex">
+        <nav aria-label="Primary sections" className="hidden items-center gap-4 2xl:flex">
           {NAV_LINKS.map((item) => (
             <a
               key={item.href}
@@ -92,30 +99,58 @@ export function FrontHeader() {
           ))}
         </nav>
 
-        <div className="hidden items-center gap-2.5 md:flex">
+        <div className="hidden items-center gap-2 md:flex">
           <ThemeToggle />
-          <Link
-            to="/tools"
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[12px] px-3 text-[14px] font-medium text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
-          >
-            <FitProfileIcon size={17} />
-            <span>Personal tools</span>
-          </Link>
-          <Link
-            to="/settings"
-            className="inline-flex min-h-[44px] items-center rounded-[12px] px-3 text-[14px] font-medium text-[var(--muted)] hover:bg-[var(--surface-alt)] hover:text-[var(--ink)]"
-          >
-            Settings
-          </Link>
-          <Link
-            to="/signin"
-            className="inline-flex min-h-[44px] items-center rounded-[12px] border border-[var(--line)] bg-[var(--surface)] px-4 text-[14px] font-semibold text-[var(--ink)] hover:bg-[var(--mist)]"
-          >
-            Sign in
-          </Link>
+          <div className="liquid-pill-track flex items-center gap-1 rounded-[14px] p-1">
+            <Link
+              to="/app"
+              aria-label="Workspace"
+              title="Workspace"
+              className="liquid-btn liquid-btn-glass inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] px-2.5 text-[13px] font-semibold"
+            >
+              <WorkspaceIcon size={17} />
+              <span className="hidden xl:inline">Workspace</span>
+            </Link>
+            <Link
+              to="/tools"
+              aria-label="Personal tools"
+              title="Personal tools"
+              className="liquid-btn liquid-btn-glass inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] px-2.5 text-[13px] font-semibold"
+            >
+              <PersonalToolsIcon size={17} />
+              <span className="hidden xl:inline">Personal tools</span>
+            </Link>
+            <Link
+              to="/settings"
+              aria-label="Settings"
+              title="Settings"
+              className="liquid-btn liquid-btn-glass inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] px-2.5 text-[13px] font-semibold"
+            >
+              <SettingsIcon size={17} />
+              <span className="hidden xl:inline">Settings</span>
+            </Link>
+            <Link
+              to="/privacy-policy"
+              aria-label="Privacy Policy"
+              title="Privacy Policy"
+              className="liquid-btn liquid-btn-glass inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] px-2.5 text-[13px] font-semibold"
+            >
+              <PrivacyPolicyIcon size={17} />
+              <span className="hidden xl:inline">Privacy Policy</span>
+            </Link>
+            <Link
+              to="/signin"
+              aria-label="Account details"
+              title="Account details"
+              className="liquid-btn liquid-btn-glass inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] px-2.5 text-[13px] font-semibold"
+            >
+              <AccountDetailsIcon size={17} />
+              <span className="hidden xl:inline">Account details</span>
+            </Link>
+          </div>
           <Link
             to="/app"
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-[14px] bg-[var(--forest)] px-5 text-[14px] font-semibold text-[var(--forest-ink)] hover:bg-[var(--forest-hover)]"
+            className="liquid-btn liquid-btn-primary inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-[14px] px-4 text-[14px] font-semibold"
           >
             <FindSizeIcon size={18} />
             <span>Find my size</span>
@@ -184,26 +219,44 @@ export function FrontHeader() {
               </a>
             ))}
             <Link
+              to="/app"
+              onClick={() => setMenuOpen(false)}
+              className="liquid-btn liquid-btn-glass inline-flex min-h-[48px] items-center gap-2.5 rounded-[12px] px-3.5 text-[16px] font-semibold"
+            >
+              <WorkspaceIcon size={19} />
+              <span>Workspace</span>
+            </Link>
+            <Link
               to="/tools"
               onClick={() => setMenuOpen(false)}
-              className="inline-flex min-h-[48px] items-center gap-2 rounded-[12px] px-3 text-[17px] font-medium text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+              className="liquid-btn liquid-btn-glass inline-flex min-h-[48px] items-center gap-2.5 rounded-[12px] px-3.5 text-[16px] font-semibold"
             >
-              <FitProfileIcon size={19} />
+              <PersonalToolsIcon size={19} />
               <span>Personal tools</span>
             </Link>
             <Link
               to="/settings"
               onClick={() => setMenuOpen(false)}
-              className="inline-flex min-h-[48px] items-center rounded-[12px] px-3 text-[17px] font-medium text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+              className="liquid-btn liquid-btn-glass inline-flex min-h-[48px] items-center gap-2.5 rounded-[12px] px-3.5 text-[16px] font-semibold"
             >
-              Settings
+              <SettingsIcon size={19} />
+              <span>Settings</span>
             </Link>
             <Link
               to="/privacy-policy"
               onClick={() => setMenuOpen(false)}
-              className="inline-flex min-h-[48px] items-center rounded-[12px] px-3 text-[17px] font-medium text-[var(--ink)] hover:bg-[var(--surface-alt)]"
+              className="liquid-btn liquid-btn-glass inline-flex min-h-[48px] items-center gap-2.5 rounded-[12px] px-3.5 text-[16px] font-semibold"
             >
-              Privacy Policy
+              <PrivacyPolicyIcon size={19} />
+              <span>Privacy Policy</span>
+            </Link>
+            <Link
+              to="/settings#account-details"
+              onClick={() => setMenuOpen(false)}
+              className="liquid-btn liquid-btn-glass inline-flex min-h-[48px] items-center gap-2.5 rounded-[12px] px-3.5 text-[16px] font-semibold"
+            >
+              <AccountDetailsIcon size={19} />
+              <span>Account details</span>
             </Link>
           </nav>
 
@@ -211,7 +264,7 @@ export function FrontHeader() {
             <Link
               to="/app"
               onClick={() => setMenuOpen(false)}
-              className="inline-flex h-[52px] items-center justify-center gap-2 rounded-[14px] bg-[var(--forest)] px-5 text-[15px] font-semibold text-[var(--forest-ink)]"
+              className="liquid-btn liquid-btn-primary inline-flex h-[52px] items-center justify-center gap-2 rounded-[14px] px-5 text-[15px] font-semibold"
             >
               <FindSizeIcon size={19} />
               <span>Find my size</span>
@@ -219,9 +272,10 @@ export function FrontHeader() {
             <Link
               to="/signin"
               onClick={() => setMenuOpen(false)}
-              className="inline-flex h-[52px] items-center justify-center rounded-[14px] border border-[var(--line)] bg-[var(--surface)] px-5 text-[15px] font-semibold text-[var(--ink)]"
+              className="liquid-btn liquid-btn-glass inline-flex h-[52px] items-center justify-center gap-2 rounded-[14px] px-5 text-[15px] font-semibold"
             >
-              Sign in
+              <AccountDetailsIcon size={18} />
+              <span>Sign in</span>
             </Link>
           </div>
         </div>
