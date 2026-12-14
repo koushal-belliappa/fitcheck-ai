@@ -5,7 +5,9 @@ import zlib from "node:zlib";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIST_ASSETS = path.join(ROOT, "frontend", "dist", "assets");
-const DIST_HTML = path.join(ROOT, "frontend", "dist", "index.html");
+const DIST_SPA_HTML = path.join(ROOT, "frontend", "dist", "spa.html");
+const DIST_INDEX_HTML = path.join(ROOT, "frontend", "dist", "index.html");
+const DIST_HTML = fs.existsSync(DIST_SPA_HTML) ? DIST_SPA_HTML : DIST_INDEX_HTML;
 
 if (!fs.existsSync(DIST_HTML) || !fs.existsSync(DIST_ASSETS)) {
   console.error("Build output not found at frontend/dist. Run `npm run build` in frontend first.");

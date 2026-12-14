@@ -191,7 +191,8 @@ const signInPageHtml = signInFontTemplate
     `<div id="root" data-prerendered="/signin">${signInHtml}</div>`
   );
 
-fs.writeFileSync(path.join(DIST_DIR, "index.html"), template, "utf8");
+fs.writeFileSync(path.join(DIST_DIR, "spa.html"), template, "utf8");
+fs.writeFileSync(path.join(DIST_DIR, "index.html"), landingHtml, "utf8");
 fs.writeFileSync(path.join(DIST_DIR, "landing.html"), landingHtml, "utf8");
 fs.writeFileSync(path.join(DIST_DIR, "signin.html"), signInPageHtml, "utf8");
 fs.rmSync(path.join(DIST_DIR, ".vite"), { recursive: true, force: true });

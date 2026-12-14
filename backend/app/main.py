@@ -79,7 +79,9 @@ def _mount_unknown_api_handler(app: FastAPI) -> None:
 
 def _mount_frontend_spa(app: FastAPI, dist_dir: Path) -> None:
     dist_root = dist_dir.resolve()
+    spa_file = dist_root / "spa.html"
     index_file = dist_root / "index.html"
+    spa_fallback = spa_file if spa_file.is_file() else index_file
     landing_file = dist_root / "landing.html"
     signin_file = dist_root / "signin.html"
 
@@ -90,7 +92,7 @@ def _mount_frontend_spa(app: FastAPI, dist_dir: Path) -> None:
 
     @app.get("/signin", include_in_schema=False)
     def serve_spa_signin() -> FileResponse:
-        target = signin_file if signin_file.is_file() else index_file
+        target = signin_file if signin_file.is_file() else spa_fallback
         return FileResponse(target, headers={"Cache-Control": "no-cache"})
 
     @app.get("/{full_path:path}", include_in_schema=False)
@@ -121,7 +123,7 @@ def _mount_frontend_spa(app: FastAPI, dist_dir: Path) -> None:
                     hint="Check the built frontend assets path.",
                     status_code=404,
                 )
-        return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
+        return FileResponse(spa_fallback, headers={"Cache-Control": "no-cache"})
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

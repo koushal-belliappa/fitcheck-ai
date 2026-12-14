@@ -37,13 +37,16 @@ const server = http.createServer((req, res) => {
         ? "signin.html"
         : posixPath.replace(/^\/+/, "");
   const distRoot = path.resolve(DIST_DIR);
+  const spaFallback = fs.existsSync(path.join(distRoot, "spa.html"))
+    ? path.join(distRoot, "spa.html")
+    : path.join(distRoot, "index.html");
   let filePath = path.resolve(distRoot, routeFile);
   if (!filePath.startsWith(distRoot)) {
-    filePath = path.join(distRoot, "index.html");
+    filePath = spaFallback;
   } else if ((posixPath === "/" || posixPath === "/signin") && !fs.existsSync(filePath)) {
-    filePath = path.join(distRoot, "index.html");
+    filePath = spaFallback;
   } else if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-    filePath = path.join(distRoot, "index.html");
+    filePath = spaFallback;
   }
 
   const ext = path.extname(filePath);
