@@ -3,9 +3,8 @@
     "collect": {
       "startServerCommand": "node scripts/serve_dist.mjs 4173",
       "startServerReadyPattern": "Static preview listening",
-      "numberOfRuns": 1,
+      "numberOfRuns": 3,
       "settings": {
-        "preset": "perf",
         "formFactor": "mobile",
         "onlyCategories": ["performance", "accessibility", "best-practices", "seo"]
       }
