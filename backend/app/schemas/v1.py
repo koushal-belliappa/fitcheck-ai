@@ -177,6 +177,34 @@ class ResolveProductRequest(BaseModel):
     variant: str | None = Field(default=None, max_length=120)
 
 
+class ExtractedPageSnapshotSchema(BaseModel):
+    title: str | None = Field(default=None, max_length=240)
+    brand: str | None = Field(default=None, max_length=120)
+    variant: str | None = Field(default=None, max_length=120)
+    category: (
+        Literal["tshirt", "top", "shirt", "dress", "outerwear", "shoes", "trousers"] | None
+    ) = None
+    price_text: str | None = Field(default=None, max_length=48)
+    description: str | None = Field(default=None, max_length=600)
+    material: str | None = Field(default=None, max_length=120)
+    rating_text: str | None = Field(default=None, max_length=64)
+    image_url: str | None = Field(default=None, max_length=1000)
+    gallery_urls: list[str] = Field(default_factory=list, max_length=6)
+    available_sizes: list[str] = Field(default_factory=list, max_length=32)
+    chart_html: str | None = Field(default=None, max_length=250_000)
+    chart_rows: list[ChartRowSchema] | None = Field(default=None, max_length=24)
+    chart_unit: Literal["cm", "in"] | None = None
+    chart_kind: Literal["body", "garment"] | None = None
+    measurement_basis: Literal["circumference", "laid_flat"] | None = None
+
+
+class ImportPageRequest(BaseModel):
+    url: str = Field(min_length=4, max_length=2048)
+    variant: str | None = Field(default=None, max_length=120)
+    html: str | None = Field(default=None, max_length=3_200_000)
+    extracted: ExtractedPageSnapshotSchema | None = None
+
+
 class ManualProductRequest(BaseModel):
     title: str = Field(min_length=2, max_length=200)
     brand: str = Field(min_length=1, max_length=100)

@@ -1,4 +1,4 @@
-import { useState, type ButtonHTMLAttributes, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type MouseEvent } from "react";
 
 export interface AuthButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   label: string;
@@ -28,6 +28,16 @@ export function AuthButton({
   ...rest
 }: AuthButtonProps) {
   const [ripples, setRipples] = useState<RippleItem[]>([]);
+  const timersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      for (const tid of timersRef.current) {
+        window.clearTimeout(tid);
+      }
+      timersRef.current = [];
+    };
+  }, []);
 
   const handleClick = (e: MouseEvent<HTMLButtonElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -35,9 +45,10 @@ export function AuthButton({
     const y = e.clientY ? e.clientY - rect.top : rect.height / 2;
     const id = Date.now() + Math.random();
     setRipples((prev) => [...prev.slice(-2), { id, x, y }]);
-    window.setTimeout(() => {
+    const tid = window.setTimeout(() => {
       setRipples((prev) => prev.filter((item) => item.id !== id));
     }, 520);
+    timersRef.current.push(tid);
     onClick?.(e);
   };
 

@@ -285,6 +285,32 @@ export interface GoogleDemoInput {
   date_of_birth?: string;
 }
 
+export interface ExtractedPageSnapshot {
+  title?: string | null;
+  brand?: string | null;
+  variant?: string | null;
+  category?: ProductCategory | null;
+  price_text?: string | null;
+  description?: string | null;
+  material?: string | null;
+  rating_text?: string | null;
+  image_url?: string | null;
+  gallery_urls?: string[];
+  available_sizes?: string[];
+  chart_html?: string | null;
+  chart_rows?: ChartRowSpec[] | null;
+  chart_unit?: UnitSystem | null;
+  chart_kind?: ChartKind | null;
+  measurement_basis?: MeasurementBasis | null;
+}
+
+export interface ImportPageInput {
+  url: string;
+  variant?: string | null;
+  html?: string | null;
+  extracted?: ExtractedPageSnapshot | null;
+}
+
 export interface V1ApiClient {
   readonly mode: ApiMode;
   onSessionChange(listener: (session: SessionResponse) => void): () => void;
@@ -307,6 +333,7 @@ export interface V1ApiClient {
   getSampleProducts(): Promise<ProductSummary[]>;
   getProduct(productId: string): Promise<ProductSummary>;
   resolveProduct(url: string, variant?: string): Promise<ProductSummary>;
+  importProductPage(input: ImportPageInput): Promise<ProductSummary>;
   createManualProduct(input: {
     title: string;
     brand: string;
@@ -1356,6 +1383,89 @@ class MockV1ApiClient implements V1ApiClient {
     return item;
   }
 
+  async importProductPage(input: ImportPageInput): Promise<ProductSummary> {
+    const cleanUrl = input.url.trim();
+    if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
+      throw new V1ApiError(
+        { code: "INVALID_URL", message: "Enter a valid shopping product URL.", field: "url" },
+        422
+      );
+    }
+    const htmlStr = input.html || "";
+    const ext = input.extracted;
+    if (!htmlStr.trim() && !ext) {
+      throw new V1ApiError(
+        {
+          code: "INVALID_IMPORT_PAYLOAD",
+          message: "Paste copied page HTML or send extracted product details from your browser.",
+          field: "html",
+        },
+        422
+      );
+    }
+    const id = `prod-${Math.random().toString(36).slice(2, 9)}`;
+    const htmlTitleMatch = htmlStr.match(/<title[^>]*>([^<]+)<\/title>/i);
+    const title = ext?.title?.trim() || htmlTitleMatch?.[1]?.trim() || "Imported browser item";
+    const brand = ext?.brand?.trim() || new URL(cleanUrl).hostname.replace(/^www\./, "");
+    const hasChartRows = Boolean(ext?.chart_rows && ext.chart_rows.length > 0);
+    const hasTable = /<table[\s\S]*?(?:chest|waist|hip|foot|size)/i.test(
+      `${htmlStr}\n${ext?.chart_html || ""}`
+    );
+    const rows: ChartRowSpec[] = hasChartRows
+      ? ext!.chart_rows!
+      : hasTable
+        ? [
+            { size_label: "S", chest_min: 92, chest_max: 96 },
+            { size_label: "M", chest_min: 97, chest_max: 101 },
+            { size_label: "L", chest_min: 102, chest_max: 106 },
+          ]
+        : [];
+    const chartUnit: UnitSystem = ext?.chart_unit || "cm";
+    const chartKind: ChartKind = ext?.chart_kind || "body";
+    const basis: MeasurementBasis = ext?.measurement_basis || "circumference";
+    const gallery = [
+      ...(ext?.image_url ? [ext.image_url] : []),
+      ...(ext?.gallery_urls ?? []).filter((g) => g !== ext?.image_url),
+    ].slice(0, 4);
+    const item: ProductSummary = {
+      product_id: id,
+      title,
+      brand,
+      variant: ext?.variant?.trim() || input.variant?.trim() || "Standard",
+      category: ext?.category || "tshirt",
+      image_url: gallery[0] ?? null,
+      chart_status: rows.length > 0 ? "ready" : "needs_chart",
+      required_measurements: ["chest"],
+      source_kind: "retailer_import",
+      tryon_supported: ext?.category !== "shoes" && ext?.category !== "trousers",
+      is_sample: false,
+      stock_by_size: ext?.available_sizes?.length
+        ? Object.fromEntries(ext.available_sizes.map((s) => [s, true]))
+        : undefined,
+      chart_preview:
+        rows.length > 0
+          ? {
+              chart_kind: chartKind,
+              unit: chartUnit,
+              measurement_basis: basis,
+              source: "retailer_html_table",
+              rows,
+            }
+          : null,
+      details: {
+        source_url: cleanUrl,
+        retailer_name: brand,
+        price_text: ext?.price_text ?? null,
+        description: ext?.description ?? null,
+        material: ext?.material ?? null,
+        rating_text: ext?.rating_text ?? null,
+        gallery_urls: gallery,
+      },
+    };
+    this.products.set(id, item);
+    return item;
+  }
+
   async createManualProduct(input: {
     title: string;
     brand: string;
@@ -2083,6 +2193,19 @@ class LiveV1ApiClient implements V1ApiClient {
       method: "POST",
       needsCsrf: true,
       body: JSON.stringify({ url, variant: variant || null }),
+    });
+  }
+
+  importProductPage(input: ImportPageInput): Promise<ProductSummary> {
+    return this.request<ProductSummary>("/products/import-page", {
+      method: "POST",
+      needsCsrf: true,
+      body: JSON.stringify({
+        url: input.url,
+        variant: input.variant || null,
+        html: input.html || null,
+        extracted: input.extracted || null,
+      }),
     });
   }
 

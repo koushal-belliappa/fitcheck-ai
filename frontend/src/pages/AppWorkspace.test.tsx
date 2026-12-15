@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { ThemeProvider } from "../lib/theme";
 import { createV1Client, v1Api } from "../lib/v1Api";
+import { encodeImportHashPayload } from "../lib/browserImport";
 import AppHomePage from "./AppHomePage";
 import SignInPage from "./SignInPage";
 
@@ -24,6 +25,7 @@ function bindMockApiToSingleton() {
     getSampleProducts: mock.getSampleProducts.bind(mock),
     getProduct: mock.getProduct.bind(mock),
     resolveProduct: mock.resolveProduct.bind(mock),
+    importProductPage: mock.importProductPage.bind(mock),
     createManualProduct: mock.createManualProduct.bind(mock),
     scanProductChart: mock.scanProductChart.bind(mock),
     confirmProductChart: mock.confirmProductChart.bind(mock),
@@ -74,6 +76,7 @@ function renderWorkspace(initialEntry = "/app") {
 describe("AppHomePage end-to-end flows", () => {
   beforeEach(() => {
     window.sessionStorage.clear();
+    window.location.hash = "";
     bindMockApiToSingleton();
   });
 
@@ -358,5 +361,57 @@ describe("AppHomePage end-to-end flows", () => {
     );
 
     resolveSpy.mockRestore();
+  });
+
+  it("extracts full product details and chart from browser HTML / hash import", async () => {
+    const htmlHash = encodeImportHashPayload({
+      url: "https://www.amazon.in/dp/B0CLDBWC24",
+      extracted: {
+        title: "DUDEME Bleach Hollow Mask Hoodie",
+        brand: "DUDEME",
+        variant: "Black",
+        category: "outerwear",
+        price_text: "₹900",
+        material: "100% Cotton",
+        rating_text: "5.0 / 5 (2 reviews)",
+        image_url: "/brand/sample-tee-a.svg",
+        gallery_urls: ["/brand/sample-tee-a.svg"],
+        available_sizes: ["S", "M", "L"],
+        chart_rows: [
+          { size_label: "S", chest_min: 38, chest_max: 38 },
+          { size_label: "M", chest_min: 40, chest_max: 40 },
+          { size_label: "L", chest_min: 42, chest_max: 42 },
+        ],
+        chart_unit: "in",
+        chart_kind: "body",
+        measurement_basis: "circumference",
+      },
+    });
+
+    window.location.hash = `#import=${htmlHash}`;
+    renderWorkspace("/app");
+
+    await screen.findByText("DUDEME Bleach Hollow Mask Hoodie");
+    const card = screen.getByTestId("imported-product-card");
+    expect(card).toHaveTextContent("₹900");
+    expect(card).toHaveTextContent("100% Cotton");
+    expect(card).toHaveTextContent("5.0 / 5 (2 reviews)");
+    expect(card).toHaveTextContent("Chart ready");
+
+    // Also open browser/HTML importer drawer and paste a Reader JSON snippet
+    fireEvent.click(screen.getByRole("button", { name: /Import directly from open tab/i }));
+    const drawer = screen.getByTestId("browser-import-drawer");
+    expect(drawer).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Or paste Page Source/i), {
+      target: {
+        value:
+          'FITCHECK_IMPORT:{"url":"https://www.amazon.in/dp/TEST2","extracted":{"title":"Heavyweight Graphic Tee","brand":"TestLabel","price_text":"₹799","available_sizes":["M","L"],"chart_rows":[{"size_label":"M","chest_min":98,"chest_max":102}]}}',
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Extract all item info" }));
+
+    await screen.findByText("Heavyweight Graphic Tee");
+    expect(screen.getByTestId("imported-product-card")).toHaveTextContent("₹799");
   });
 });

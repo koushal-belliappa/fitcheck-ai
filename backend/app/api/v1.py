@@ -58,6 +58,7 @@ from app.providers.pose import (
 from app.providers.registry import build_provider_registry
 from app.providers.retailer import (
     fetch_permitted_retailer_product,
+    import_product_from_page_snapshot,
     sanitize_text,
 )
 from app.providers.tryon import generate_local_style_notes
@@ -76,6 +77,7 @@ from app.schemas.v1 import (
     ForgotPasswordRequest,
     ForgotPasswordResponse,
     GoogleDemoAuthRequest,
+    ImportPageRequest,
     ManualProductRequest,
     ProductDetailsSchema,
     ProductSummary,
@@ -2043,6 +2045,67 @@ def resolve_product(
     )
     db.add(private_row)
     increment_counter(db, "import_fallback")
+    db.commit()
+    db.refresh(private_row)
+    return _product_to_summary(private_row)
+
+
+@router.post("/products/import-page", response_model=ProductSummary)
+def import_product_page(
+    body: ImportPageRequest,
+    request: Request,
+    db: Session = Depends(_get_db),
+    sess: SessionRow = Depends(_require_csrf),
+) -> ProductSummary:
+    if (not body.html or not body.html.strip()) and body.extracted is None:
+        raise AppError(
+            code="INVALID_IMPORT_PAYLOAD",
+            message="Paste copied page HTML or send extracted product details from your browser.",
+            field="html",
+            status_code=422,
+        )
+    settings = _get_settings(request)
+    extracted_dict = body.extracted.model_dump() if body.extracted is not None else None
+    imported = import_product_from_page_snapshot(
+        body.url,
+        settings=settings,
+        variant=body.variant,
+        html=body.html,
+        extracted=extracted_dict,
+    )
+    prov_bundle: dict[str, object] = dict(imported.provenance)
+    if imported.details:
+        prov_bundle["details"] = imported.details
+
+    private_id = f"prod-{secrets.token_hex(8)}"
+    private_img_url = (
+        f"/api/v1/products/{private_id}/image" if imported.image_bytes_b64 else imported.image_url
+    )
+    private_row = ProductRow(
+        id=private_id,
+        owner_session_id=sess.id,
+        owner_user_id=sess.user_id if not sess.is_guest else None,
+        canonical_key=None,
+        url=imported.url,
+        title=imported.title,
+        brand=imported.brand,
+        variant=imported.variant,
+        category=imported.category,
+        image_url=private_img_url,
+        garment_data_b64=imported.image_bytes_b64,
+        chart_status=imported.chart_status,
+        source_kind="retailer_import",
+        tryon_supported=imported.tryon_supported,
+        is_sample=False,
+        chart_version=1,
+        chart_json=json.dumps(imported.chart) if imported.chart else None,
+        stock_json=json.dumps(imported.stock_by_size) if imported.stock_by_size else None,
+        provenance_json=json.dumps(prov_bundle),
+        observed_at=imported.observed_at,
+        cached_until=None,
+    )
+    db.add(private_row)
+    increment_counter(db, "import_browser_snapshot")
     db.commit()
     db.refresh(private_row)
     return _product_to_summary(private_row)

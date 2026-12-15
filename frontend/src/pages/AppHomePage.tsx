@@ -5,6 +5,7 @@ import { MeasurementsPanel, type ExtraMeasurementDim } from "../components/app/M
 import { ProductIntakePanel } from "../components/app/ProductIntakePanel";
 import { RecommendationLabelCard } from "../components/app/RecommendationLabelCard";
 import { TryOnStudio } from "../components/app/TryOnStudio";
+import { decodeImportHash, type BrowserImportHashPayload } from "../lib/browserImport";
 import {
   V1ApiError,
   v1Api,
@@ -66,6 +67,7 @@ export default function AppHomePage() {
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [showTryOn, setShowTryOn] = useState(false);
   const retryActionRef = useRef<(() => void) | null>(null);
+  const pendingImportRef = useRef<BrowserImportHashPayload | null>(null);
 
   // Sync workspace state for login round-trip preservation
   useEffect(() => {
@@ -132,6 +134,38 @@ export default function AppHomePage() {
       const paramSample = searchParams.get("sample");
       const paramProduct = searchParams.get("product");
       const paramRec = searchParams.get("rec");
+
+      if (typeof window !== "undefined" && window.location.hash.startsWith("#import=")) {
+        const decoded = decodeImportHash(window.location.hash);
+        if (decoded) {
+          pendingImportRef.current = decoded;
+        }
+        window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      }
+
+      if (pendingImportRef.current) {
+        const imp = pendingImportRef.current;
+        try {
+          const imported = await v1Api.importProductPage({
+            url: imp.url,
+            variant: imp.variant,
+            extracted: imp.extracted,
+          });
+          if (!isCancelled()) {
+            pendingImportRef.current = null;
+            setRecommendation(null);
+            setProduct(imported);
+            setUrlValue(imp.url);
+          }
+        } catch (err) {
+          if (!isCancelled()) {
+            setErrorMsg(
+              err instanceof Error ? err.message : "Could not import browser product details."
+            );
+          }
+        }
+        return;
+      }
 
       if (paramRec) {
         try {

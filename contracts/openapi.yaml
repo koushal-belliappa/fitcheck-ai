@@ -440,6 +440,69 @@ components:
           type: [string, "null"]
           maxLength: 120
 
+    ExtractedPageSnapshot:
+      type: object
+      properties:
+        title:
+          type: [string, "null"]
+        brand:
+          type: [string, "null"]
+        variant:
+          type: [string, "null"]
+        category:
+          type: [string, "null"]
+          enum: [tshirt, top, shirt, dress, outerwear, shoes, trousers, null]
+        price_text:
+          type: [string, "null"]
+        description:
+          type: [string, "null"]
+        material:
+          type: [string, "null"]
+        rating_text:
+          type: [string, "null"]
+        image_url:
+          type: [string, "null"]
+        gallery_urls:
+          type: array
+          items:
+            type: string
+        available_sizes:
+          type: array
+          items:
+            type: string
+        chart_html:
+          type: [string, "null"]
+        chart_rows:
+          type: [array, "null"]
+          items:
+            $ref: "#/components/schemas/ChartRow"
+        chart_unit:
+          type: [string, "null"]
+          enum: [cm, in, null]
+        chart_kind:
+          type: [string, "null"]
+          enum: [body, garment, null]
+        measurement_basis:
+          type: [string, "null"]
+          enum: [circumference, laid_flat, null]
+
+    ImportPageRequest:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          format: uri
+          maxLength: 2048
+        variant:
+          type: [string, "null"]
+        html:
+          type: [string, "null"]
+        extracted:
+          oneOf:
+            - $ref: "#/components/schemas/ExtractedPageSnapshot"
+            - type: "null"
+
     ManualProductRequest:
       type: object
       required: [title, brand, category]
@@ -1113,6 +1176,25 @@ paths:
                     required_measurements: [chest]
                     source_kind: retailer_import
                     tryon_supported: false
+
+  /products/import-page:
+    post:
+      summary: Extract product info and size chart from user-supplied browser HTML or DOM snapshot
+      security:
+        - CsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImportPageRequest"
+      responses:
+        "200":
+          description: Private product created from browser HTML or snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductSummary"
 
   /products/manual:
     post:

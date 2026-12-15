@@ -121,4 +121,43 @@ test.describe("FitCheck Full Shopper & Account Workspace Flow", () => {
       .analyze();
     expect(axeResults.violations).toEqual([]);
   });
+
+  test("imports blocked product via pasted page HTML against live FastAPI and sizes immediately", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto("/app");
+
+    await page.locator("#workspace-url-input").fill("https://www.amazon.in/dp/B0CLDBWC24");
+    await page.getByRole("button", { name: /Import directly from open tab/i }).click();
+    await expect(page.getByTestId("browser-import-drawer")).toBeVisible();
+
+    const sampleStoreHtml = [
+      "<html><head><title>Buy DUDEME Anime Hoodie</title></head><body>",
+      "<a id='bylineInfo'>Visit the DUDEME Store</a>",
+      "<span id='productTitle'>DUDEME Anime Unisex Hoodie</span>",
+      "<div id='corePriceDisplay_desktop_feature_div'><span class='a-price-symbol'>₹</span><span class='a-price-whole'>900</span></div>",
+      "<span id='acrPopover' title='5.0 out of 5 stars'></span><span id='acrCustomerReviewText'>(2)</span>",
+      "<div id='productFactsDesktopExpander'>Material composition 100% Cotton Fit type Regular</div>",
+      "<table><tr><th>Brand Size</th><th>Chest (in)</th><th>Length (in)</th></tr>",
+      "<tr><td>S</td><td>38</td><td>28</td></tr>",
+      "<tr><td>M</td><td>40</td><td>29</td></tr>",
+      "<tr><td>L</td><td>42</td><td>30</td></tr></table>",
+      "</body></html>",
+    ].join("");
+
+    await page.locator("#browser-html-input").fill(sampleStoreHtml);
+    await page.getByRole("button", { name: "Extract all item info" }).click();
+
+    const card = page.getByTestId("imported-product-card");
+    await expect(card).toContainText("DUDEME Anime Unisex Hoodie");
+    await expect(card).toContainText("₹900");
+    await expect(card).toContainText("100% Cotton");
+    await expect(card).toContainText("5.0 / 5 (2 reviews)");
+    await expect(card).toContainText("Chart ready");
+
+    await page.getByLabel(/Chest circumference/).fill("100");
+    await page.getByRole("button", { name: "Calculate my size" }).click();
+    await expect(page.getByTestId("recommended-size-badge")).toHaveText("M");
+  });
 });

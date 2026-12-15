@@ -195,7 +195,7 @@ def extract_chart_from_html(
     html: str, *, category_hint: str | None = None
 ) -> ParsedTableChart | None:
     parser = _MultiTableParser()
-    parser.feed(html[:350_000])
+    parser.feed(html[:2_500_000])
     if not parser.tables:
         return None
 

@@ -1462,3 +1462,119 @@ def test_retailer_url_extracts_full_details_and_caches_product_image(
     cached_img = client.get(data["image_url"])
     assert cached_img.status_code == 200
     assert cached_img.headers["content-type"] == "image/jpeg"
+
+
+def test_import_page_from_browser_snapshot_and_html_with_ownership(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import httpx
+
+    item_png = _png_bytes(400, 520)
+    orig_get = httpx.Client.get
+
+    def fake_img_get(self: httpx.Client, url: str, **kwargs: object) -> httpx.Response:
+        if "cdn.example.com" in str(url):
+            return httpx.Response(
+                status_code=200,
+                headers={"content-type": "image/png"},
+                content=item_png,
+                request=httpx.Request("GET", url),
+            )
+        return orig_get(self, url, **kwargs)
+
+    monkeypatch.setattr(
+        "socket.getaddrinfo", lambda host, port: [(2, 1, 6, "", ("93.184.216.34", 0))]
+    )
+    monkeypatch.setattr(httpx.Client, "get", fake_img_get)
+
+    client_a, _ = _make_client(tmp_path, page_fetcher_provider="http", allowed_retailer_hosts=["*"])
+    csrf_a = str(_init_session(client_a)["csrf_token"])
+
+    # Empty payload rejected with 422
+    bad = client_a.post(
+        "/api/v1/products/import-page",
+        headers={"X-CSRF-Token": csrf_a},
+        json={"url": "https://www.amazon.in/dp/B0CLDBWC24"},
+    )
+    assert bad.status_code == 422
+    assert bad.json()["error"]["code"] == "INVALID_IMPORT_PAYLOAD"
+
+    snap_res = client_a.post(
+        "/api/v1/products/import-page",
+        headers={"X-CSRF-Token": csrf_a},
+        json={
+            "url": "https://www.amazon.in/dp/B0CLDBWC24",
+            "extracted": {
+                "title": "DUDEME Bleach Hollow Mask Hoodie",
+                "brand": "Visit the DUDEME Store",
+                "variant": "Black",
+                "category": "outerwear",
+                "price_text": "₹900",
+                "material": "100% Cotton",
+                "rating_text": "5.0 / 5 (2 reviews)",
+                "image_url": "https://cdn.example.com/hoodie-front.png",
+                "gallery_urls": ["https://cdn.example.com/hoodie-front.png"],
+                "available_sizes": ["S", "M", "L", "XL"],
+                "chart_html": (
+                    "<table><tr><th>Brand Size</th><th>Chest (in)</th><th>Length (in)</th></tr>"
+                    "<tr><td>S</td><td>38</td><td>28</td></tr>"
+                    "<tr><td>M</td><td>40</td><td>29</td></tr>"
+                    "<tr><td>L</td><td>42</td><td>30</td></tr></table>"
+                ),
+            },
+        },
+    )
+    assert snap_res.status_code == 200
+    item = snap_res.json()
+    assert item["title"] == "DUDEME Bleach Hollow Mask Hoodie"
+    assert item["brand"] == "DUDEME"
+    assert item["variant"] == "Black"
+    assert item["chart_status"] == "ready"
+    assert item["image_url"] == f"/api/v1/products/{item['product_id']}/image"
+    assert item["details"]["price_text"] == "₹900"
+    assert item["details"]["retailer_name"] == "Amazon"
+    assert item["stock_by_size"] == {"S": True, "M": True, "L": True, "XL": True}
+
+    rec = client_a.post(
+        "/api/v1/recommendations",
+        headers={"X-CSRF-Token": csrf_a},
+        json={
+            "product_id": item["product_id"],
+            "measurements": {"chest": 100},
+            "unit": "cm",
+            "preference": "regular",
+        },
+    )
+    assert rec.status_code == 200
+    assert rec.json()["status"] == "recommended"
+    assert rec.json()["best_size"] is not None
+
+    # Private session ownership enforced against another guest client
+    client_b, _ = _make_client(tmp_path)
+    _init_session(client_b)
+    other = client_b.get(f"/api/v1/products/{item['product_id']}")
+    assert other.status_code == 403
+
+    # Raw HTML upload via import-page extracts details and chart cleanly
+    html_res = client_a.post(
+        "/api/v1/products/import-page",
+        headers={"X-CSRF-Token": csrf_a},
+        json={
+            "url": "https://www.amazon.in/dp/B0CLDBWC24",
+            "html": (
+                "<html><body>"
+                "<span id='productTitle'>Anime Print Unisex Tee</span>"
+                "<a id='bylineInfo'>Brand: DUDEME</a>"
+                "<img id='landingImage' src='https://cdn.example.com/tee-raw.png' />"
+                "<table><tr><th>Size</th><th>Chest (in)</th></tr>"
+                "<tr><td>M</td><td>40</td></tr><tr><td>L</td><td>42</td></tr></table>"
+                "</body></html>"
+            ),
+        },
+    )
+    assert html_res.status_code == 200
+    html_item = html_res.json()
+    assert html_item["title"] == "Anime Print Unisex Tee"
+    assert html_item["brand"] == "DUDEME"
+    assert html_item["chart_status"] == "ready"
+    assert html_item["image_url"] == f"/api/v1/products/{html_item['product_id']}/image"

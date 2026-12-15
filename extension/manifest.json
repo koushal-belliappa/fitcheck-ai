@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "FitCheck AI Product Reader",
+  "version": "1.0.0",
+  "description": "Reads only the current shopping page's title, details, photo, and size chart to send to FitCheck AI. No browsing history or photos collected.",
+  "permissions": ["activeTab", "scripting"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Send this item to FitCheck AI"
+  }
+}

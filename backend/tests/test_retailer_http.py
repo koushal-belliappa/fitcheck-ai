@@ -186,3 +186,106 @@ def test_html_table_extractor_parses_shoes_without_inseam_unit_false_positive() 
     assert trouser_parsed.unit == "cm"  # 'inseam' does not trigger 'in' unit false-positive
     assert trouser_parsed.rows[0]["waist_min"] == 80.0
     assert trouser_parsed.rows[0]["inseam_min"] == 79.0
+
+
+def test_nat64_ipv6_unwrapping_allows_public_and_blocks_loopback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "socket.getaddrinfo", lambda host, port: [(23, 1, 6, "", ("64:ff9b::3fd:a79e", 0, 0, 0))]
+    )
+    assert validate_public_url("https://amzn.in/d/06P9VZiI", check_dns=True)
+
+    monkeypatch.setattr(
+        "socket.getaddrinfo", lambda host, port: [(23, 1, 6, "", ("64:ff9b::127.0.0.1", 0, 0, 0))]
+    )
+    with pytest.raises(AppError) as err_nat_local:
+        validate_public_url("https://amzn.in/d/06P9VZiI", check_dns=True)
+    assert err_nat_local.value.code == "UNSAFE_URL"
+
+
+def test_large_amazon_style_html_past_400kb_and_captcha_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    padding = "<!-- " + ("a" * 410_000) + " -->"
+    rich_amazon_html = f"""
+    <html>
+      <head><title>Buy Test Anime Hoodie Online</title></head>
+      <body>
+        {padding}
+        <a id="bylineInfo">Visit the Sample Brand Store</a>
+        <h1 id="title"><span id="productTitle">Anime Print Unisex Hoodie</span></h1>
+        <div id="corePriceDisplay_desktop_feature_div">
+          <span class="a-price-symbol">₹</span><span class="a-price-whole">900</span>
+        </div>
+        <span id="acrPopover" title="4.8 out of 5 stars"></span>
+        <span id="acrCustomerReviewText">(12)</span>
+        <img
+          id="landingImage"
+          data-old-hires="https://cdn.example.com/hoodie-hires.jpg"
+          src="https://cdn.example.com/hoodie.jpg"
+        />
+        <div id="productFactsDesktopExpander">
+          Material composition 100% Cotton Fit type Regular
+        </div>
+        <table>
+          <tr><th>Brand Size</th><th>Chest (in)</th><th>Length (in)</th></tr>
+          <tr><td>S</td><td>38</td><td>28</td></tr>
+          <tr><td>M</td><td>40</td><td>29</td></tr>
+          <tr><td>L</td><td>42</td><td>30</td></tr>
+        </table>
+        <script>
+          var opts = {{'variationValues': {{
+            "size_name": ["S", "M", "L"],
+            "color_name": ["Black"]
+          }}}};
+        </script>
+      </body>
+    </html>
+    """
+
+    def fake_get(self: httpx.Client, url: str, **kwargs: object) -> httpx.Response:
+        return httpx.Response(
+            status_code=200,
+            headers={"content-type": "text/html; charset=utf-8"},
+            text=rich_amazon_html,
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(
+        "socket.getaddrinfo", lambda host, port: [(2, 1, 6, "", ("93.184.216.34", 0))]
+    )
+    monkeypatch.setattr(httpx.Client, "get", fake_get)
+
+    settings = Settings(page_fetcher_provider="http", allowed_retailer_hosts=["*"])
+    res = fetch_permitted_retailer_product("https://amzn.in/d/06P9VZiI", settings=settings)
+    assert res.title == "Anime Print Unisex Hoodie"
+    assert res.brand == "Sample Brand"
+    assert res.variant == "Black"
+    assert res.category == "outerwear"
+    assert res.details["retailer_name"] == "Amazon"
+    assert res.details["price_text"] == "₹900"
+    assert res.details["material"] == "100% Cotton"
+    assert res.details["rating_text"] == "4.8 / 5 (12 reviews)"
+    assert res.image_url == "https://cdn.example.com/hoodie-hires.jpg"
+    assert res.stock_by_size == {"S": True, "M": True, "L": True}
+    assert res.chart_status == "ready"
+    assert res.chart is not None and len(res.chart["rows"]) == 3  # type: ignore[arg-type]
+
+    def fake_captcha_get(self: httpx.Client, url: str, **kwargs: object) -> httpx.Response:
+        captcha_html = (
+            "<html><form action='/errors/validateCaptcha'><title>Amazon.in</title></form></html>"
+        )
+        return httpx.Response(
+            status_code=200,
+            headers={"content-type": "text/html"},
+            text=captcha_html,
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(httpx.Client, "get", fake_captcha_get)
+    blocked = fetch_permitted_retailer_product("https://amzn.in/d/06P9VZiI", settings=settings)
+    assert blocked.chart_status == "needs_chart"
+    assert blocked.brand == "Amazon"
+    assert "06P9VZiI" in blocked.title
+    assert "interactive verification" in str(blocked.details["fetch_note"]).lower()

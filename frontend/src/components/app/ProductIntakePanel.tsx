@@ -1,6 +1,11 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
-import { ExternalLink, Sparkles } from "lucide-react";
+import { Bookmark, Copy, ExternalLink, FileCode2, Sparkles, Upload } from "lucide-react";
 import { FindSizeIcon } from "../icons/FitCheckIcons";
+import {
+  buildBookmarkletUrl,
+  buildNetscapeBookmarkFileHtml,
+  parsePastedImportInput,
+} from "../../lib/browserImport";
 import {
   v1Api,
   type ChartKind,
@@ -145,6 +150,11 @@ export function ProductIntakePanel({
   const [manualCategory, setManualCategory] = useState<ProductCategory>("tshirt");
   const [manualVariant, setManualVariant] = useState("Evergreen");
 
+  const [showBrowserImport, setShowBrowserImport] = useState(false);
+  const [pastedPageSource, setPastedPageSource] = useState("");
+  const [bookmarkCopyNote, setBookmarkCopyNote] = useState<string | null>(null);
+  const [importingPage, setImportingPage] = useState(false);
+
   const [editingChart, setEditingChart] = useState(false);
   const [editCategory, setEditCategory] = useState<ProductCategory>("tshirt");
   const [scanning, setScanning] = useState(false);
@@ -155,7 +165,10 @@ export function ProductIntakePanel({
   useEffect(() => {
     setSelectedGalleryUrl(null);
     setImgErrorUrl(null);
-  }, [product?.product_id, product?.image_url]);
+    if (product?.details?.fetch_note) {
+      setShowBrowserImport(true);
+    }
+  }, [product?.product_id, product?.image_url, product?.details?.fetch_note]);
   const [scanWarnings, setScanWarnings] = useState<string[]>([]);
   const [chartKind, setChartKind] = useState<ChartKind>("garment");
   const [chartUnit, setChartUnit] = useState<UnitSystem>("cm");
@@ -195,6 +208,9 @@ export function ProductIntakePanel({
       onProductReady(resolved);
       syncEditorForProduct(resolved);
       setEditingChart(resolved.chart_status !== "ready");
+      if (!resolved.details?.fetch_note) {
+        setShowBrowserImport(false);
+      }
     } catch (err) {
       onError(err instanceof Error ? err.message : "Could not resolve product URL.");
     } finally {
@@ -290,6 +306,72 @@ export function ProductIntakePanel({
     }
   };
 
+  const activeStoreUrl = (() => {
+    const cand = product?.details?.source_url || urlValue.trim();
+    return cand && cand.startsWith("https://") && !cand.includes("sample.fitcheck") ? cand : null;
+  })();
+
+  const handleCopyBookmarklet = async () => {
+    if (typeof window === "undefined") return;
+    const bmUrl = buildBookmarkletUrl(window.location.origin);
+    try {
+      await navigator.clipboard?.writeText(bmUrl);
+      setBookmarkCopyNote(
+        "Bookmarklet copied. Add a bookmark in your browser with that URL, then tap it while viewing any product page."
+      );
+    } catch {
+      setBookmarkCopyNote(
+        "Download the bookmark file (.html) and import it into Chrome or Safari."
+      );
+    }
+  };
+
+  const handleDownloadBookmark = () => {
+    if (typeof window === "undefined") return;
+    const html = buildNetscapeBookmarkFileHtml(window.location.origin);
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const href = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = href;
+    link.download = "fitcheck-reader-bookmark.html";
+    link.click();
+    URL.revokeObjectURL(href);
+  };
+
+  const submitBrowserPageImport = async (rawContent: string) => {
+    const targetUrl =
+      activeStoreUrl ||
+      (urlValue.trim().startsWith("http") ? urlValue.trim() : "https://shop.example.com/item");
+    const parsedPayload = parsePastedImportInput(rawContent, targetUrl);
+    if (!parsedPayload) {
+      onError("Paste page HTML (Ctrl+U then Copy) or a FitCheck reader JSON snippet first.");
+      return;
+    }
+    setImportingPage(true);
+    onError(null);
+    try {
+      const imported = await v1Api.importProductPage(parsedPayload);
+      onUrlChange(imported.details?.source_url || parsedPayload.url);
+      onProductReady(imported);
+      syncEditorForProduct(imported);
+      setEditingChart(imported.chart_status !== "ready");
+      setShowBrowserImport(false);
+      setPastedPageSource("");
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Could not extract product data from page.");
+    } finally {
+      setImportingPage(false);
+    }
+  };
+
+  const handleHtmlFileUpload = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    await submitBrowserPageImport(text);
+    event.target.value = "";
+  };
+
   const handleConfirmChart = async () => {
     if (!product) return;
     setConfirming(true);
@@ -368,7 +450,7 @@ export function ProductIntakePanel({
         </button>
       </form>
 
-      <div className="mt-2 flex flex-wrap items-center gap-4 text-[13px]">
+      <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px]">
         <button
           type="button"
           onClick={() => setShowManualCreate((v) => !v)}
@@ -376,7 +458,114 @@ export function ProductIntakePanel({
         >
           {showManualCreate ? "Hide manual product entry" : "Or add a garment without a URL"}
         </button>
+        <button
+          type="button"
+          onClick={() => setShowBrowserImport((v) => !v)}
+          className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 font-semibold text-[var(--forest)] underline underline-offset-4"
+        >
+          <FileCode2 size={14} aria-hidden="true" />
+          <span>
+            {showBrowserImport
+              ? "Hide browser / HTML importer"
+              : "Import directly from open tab or .html page"}
+          </span>
+        </button>
       </div>
+
+      {showBrowserImport && (
+        <div
+          data-testid="browser-import-drawer"
+          className="mt-4 space-y-3 rounded-[14px] border border-[var(--line)] bg-[var(--paper)] p-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-[14px] font-bold text-[var(--ink)]">
+                Read blocked store pages directly from your browser
+              </p>
+              <p className="text-[12.5px] text-[var(--muted)]">
+                Stores like Amazon or Flipkart often block cloud servers. Open the item in your own
+                browser and send the page here cleanly (no passwords or cookies shared):
+              </p>
+            </div>
+            {activeStoreUrl && (
+              <a
+                href={activeStoreUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="liquid-btn liquid-btn-glass inline-flex min-h-[44px] items-center gap-1.5 rounded-[12px] px-3.5 text-[13px] font-semibold"
+              >
+                <span>Open store page</span>
+                <ExternalLink size={14} aria-hidden="true" />
+              </a>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void handleCopyBookmarklet()}
+              className="liquid-btn liquid-btn-glass inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-[12px] px-3.5 text-[13px] font-semibold"
+            >
+              <Copy size={14} aria-hidden="true" />
+              <span>Copy Bookmarklet Reader</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadBookmark}
+              className="liquid-btn liquid-btn-glass inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-[12px] px-3.5 text-[13px] font-semibold"
+            >
+              <Bookmark size={14} aria-hidden="true" />
+              <span>Download Bookmark (.html)</span>
+            </button>
+            <label className="liquid-btn liquid-btn-glass inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-[12px] px-3.5 text-[13px] font-semibold">
+              <Upload size={14} aria-hidden="true" />
+              <span>{importingPage ? "Extracting…" : "Upload saved .html page"}</span>
+              <input
+                type="file"
+                accept=".html,.htm,text/html,.txt"
+                onChange={(e) => void handleHtmlFileUpload(e)}
+                className="sr-only"
+              />
+            </label>
+          </div>
+
+          {bookmarkCopyNote && (
+            <p
+              role="status"
+              className="rounded-[10px] bg-[var(--mist)] px-3 py-2 text-[12.5px] font-medium text-[var(--forest)]"
+            >
+              {bookmarkCopyNote}
+            </p>
+          )}
+
+          <div>
+            <label
+              htmlFor="browser-html-input"
+              className="block text-[12.5px] font-semibold text-[var(--muted)]"
+            >
+              Or paste Page Source (Ctrl+U → Ctrl+A → Copy) or FitCheck Reader output:
+            </label>
+            <textarea
+              id="browser-html-input"
+              rows={3}
+              value={pastedPageSource}
+              onChange={(e) => setPastedPageSource(e.target.value)}
+              placeholder="Paste copied HTML or FITCHECK_IMPORT:{...} here"
+              className="mt-1.5 w-full rounded-[12px] border border-[var(--field-border)] bg-[var(--surface)] p-3 text-[13px] text-[var(--ink)]"
+            />
+            <div className="mt-2 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                disabled={importingPage || !pastedPageSource.trim()}
+                onClick={() => void submitBrowserPageImport(pastedPageSource)}
+                className="liquid-btn liquid-btn-primary inline-flex min-h-[44px] cursor-pointer items-center rounded-[12px] px-4 text-[13px] font-semibold disabled:opacity-55"
+              >
+                <span>{importingPage ? "Extracting…" : "Extract all item info"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showManualCreate && (
         <form

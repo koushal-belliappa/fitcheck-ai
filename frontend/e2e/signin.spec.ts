@@ -40,7 +40,10 @@ test.describe("Liquid Morphing 3D Authentication Interface", () => {
   }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/signin");
+    await page.goto("/signin", { waitUntil: "networkidle" });
+    await page.waitForFunction(() =>
+      Boolean((window as Window & { __FITCHECK_HYDRATED__?: boolean }).__FITCHECK_HYDRATED__)
+    );
 
     await expect(page.getByTestId("liquid-svg-path-mobile")).toBeVisible();
     await page.getByRole("button", { name: /Switch to dark mode/ }).click();
@@ -59,7 +62,10 @@ test.describe("Liquid Morphing 3D Authentication Interface", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 320, height: 740 });
-    await page.goto("/signin");
+    await page.goto("/signin", { waitUntil: "networkidle" });
+    await page.waitForFunction(() =>
+      Boolean((window as Window & { __FITCHECK_HYDRATED__?: boolean }).__FITCHECK_HYDRATED__)
+    );
     await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 
     const overflow = await page.evaluate(

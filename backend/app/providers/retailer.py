@@ -1,6 +1,7 @@
 """Retailer import adapters, HTML/JSON extraction, and outbound SSRF protections."""
 
 import base64
+import html as html_module
 import ipaddress
 import json
 import re
@@ -24,9 +25,38 @@ ALLOWED_INTERNAL_SAMPLE_HOSTS = {
     "loomcraft.example",
     "www.loomcraft.example",
 }
-MAX_FETCH_BYTES = 1_572_864
-MAX_REDIRECTS = 3
-FETCH_TIMEOUT_SECONDS = 7.0
+MAX_FETCH_BYTES = 3_145_728
+MAX_HTML_PARSE_CHARS = 2_500_000
+MAX_REDIRECTS = 6
+FETCH_TIMEOUT_SECONDS = 9.0
+_RETAILER_BRAND_MAP: dict[str, str] = {
+    "amzn": "Amazon",
+    "amazon": "Amazon",
+    "fkrt": "Flipkart",
+    "flipkart": "Flipkart",
+    "myntra": "Myntra",
+    "ajio": "AJIO",
+    "meesho": "Meesho",
+    "hm": "H&M",
+    "zara": "Zara",
+    "uniqlo": "Uniqlo",
+    "nykaa": "Nykaa Fashion",
+    "nykaafashion": "Nykaa Fashion",
+    "tatacliq": "Tata CLiQ",
+    "bewakoof": "Bewakoof",
+    "thesouledstore": "The Souled Store",
+    "souledstore": "The Souled Store",
+    "westside": "Westside",
+    "snitch": "Snitch",
+    "zudio": "Zudio",
+}
+_MATERIAL_REGEX = re.compile(
+    r"\b(?:\d{1,3}%\s*(?:cotton|polyester|linen|wool|silk|viscose|rayon|nylon|"
+    r"elastane|spandex|fleece|modal|bamboo|lyocell|denim)(?:\s*,\s*\d{1,3}%\s*"
+    r"(?:cotton|polyester|linen|wool|silk|viscose|rayon|nylon|elastane|spandex|"
+    r"fleece|modal|bamboo|lyocell))*)\b",
+    re.IGNORECASE,
+)
 _CATEGORY_KEYWORDS: list[tuple[str, re.Pattern[str]]] = [
     (
         "shoes",
@@ -101,7 +131,16 @@ class RetailerImportResult:
     observed_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
+_NAT64_NET = ipaddress.IPv6Network("64:ff9b::/96")
+
+
 def _is_unsafe_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return _is_unsafe_ip(ip.ipv4_mapped)
+        if ip in _NAT64_NET:
+            embedded_v4 = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+            return _is_unsafe_ip(embedded_v4)
     return (
         ip.is_private
         or ip.is_loopback
@@ -198,34 +237,200 @@ def validate_public_url(
 
 
 def sanitize_text(raw: str, max_len: int = 200) -> str:
-    without_tags = re.sub(r"<[^>]+>", " ", raw or "")
+    unescaped = html_module.unescape(raw or "")
+    without_tags = re.sub(r"<[^>]+>", " ", unescaped)
     collapsed = re.sub(r"\s+", " ", without_tags).strip()
     return collapsed[:max_len]
 
 
+def _friendly_retailer_name(host: str) -> str:
+    cleaned = host.lower().strip()
+    for prefix in ("www.", "www2.", "m.", "shop."):
+        if cleaned.startswith(prefix):
+            cleaned = cleaned[len(prefix) :]
+            break
+    root = cleaned.split(".")[0]
+    if root in _RETAILER_BRAND_MAP:
+        return _RETAILER_BRAND_MAP[root]
+    return sanitize_text(root.replace("-", " ").title(), max_len=80) or "Retailer"
+
+
+def _human_fallback_title(host_label: str, path: str) -> str:
+    raw_seg = (path.rstrip("/").split("/")[-1] or "").strip()
+    if not raw_seg:
+        return f"{host_label} Garment"[:180]
+    has_mixed_alnum = (
+        "-" not in raw_seg
+        and "_" not in raw_seg
+        and len(raw_seg) <= 16
+        and any(ch.isdigit() for ch in raw_seg)
+        and any(ch.isalpha() for ch in raw_seg)
+    )
+    if has_mixed_alnum:
+        return f"{host_label} item ({raw_seg})"[:180]
+    slug_part = sanitize_text(raw_seg.replace("-", " ").replace("_", " ").title(), max_len=100)
+    return f"{host_label} {slug_part}"[:180]
+
+
+def _clean_retailer_brand(raw: str, fallback: str) -> str:
+    cleaned = sanitize_text(raw, max_len=120)
+    cleaned = re.sub(r"^(?:visit\s+the\s+|brand:\s*|by\s+)", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s+store$", "", cleaned, flags=re.IGNORECASE).strip()
+    return (cleaned or fallback)[:100]
+
+
+def _clean_title_suffixes(raw: str) -> str:
+    cleaned = sanitize_text(raw, max_len=240)
+    cleaned = re.sub(
+        r"^(?:limited time deal:\s*|deal of the day:\s*|buy\s+)", "", cleaned, flags=re.IGNORECASE
+    )
+    cleaned = re.sub(
+        r"(?:\s*[:|\-]\s*Amazon(?:\.[a-z.]+)+(?:\s*:\s*[A-Za-z &]+)?|\s*\|\s*Flipkart\.com|"
+        r"\s*-\s*Buy\s+.+?\s+Online\s+at\s+Best\s+Prices.*)$",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    return cleaned.strip()[:180]
+
+
+def _looks_like_bot_challenge(html_text: str) -> bool:
+    sample = html_text[:40_000].lower()
+    return (
+        "errors/validatecaptcha" in sample
+        or "enter the characters you see below" in sample
+        or "type the characters you see in this image" in sample
+    )
+
+
+def _extract_material_from_text(text: str) -> str | None:
+    if not text:
+        return None
+    label_match = re.search(
+        r"(?:Material composition|Fabric|Material type)\s*[:\-]?\s*([A-Za-z0-9%, /&-]{3,60})",
+        text,
+        re.IGNORECASE,
+    )
+    if label_match:
+        cand = sanitize_text(label_match.group(1), max_len=90)
+        for stop_kw in (" sleeve type", " fit type", " length", " neck style", " country"):
+            idx = cand.lower().find(stop_kw)
+            if idx > 0:
+                cand = cand[:idx].strip()
+        if cand:
+            return cand
+    pct_match = _MATERIAL_REGEX.search(text)
+    if pct_match:
+        return sanitize_text(pct_match.group(0), max_len=90)
+    return None
+
+
+_HTML_VOID_TAGS = {
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+}
+
+
 class _ProductPageParser(HTMLParser):
-    """Extract title, OG/Twitter metadata, JSON-LD blocks, and candidate product images."""
+    """Extract title, OG/Twitter metadata, JSON-LD/Next blocks, retailer DOM details, and images."""
 
     def __init__(self) -> None:
         super().__init__()
         self.in_title = False
         self.in_h1 = False
         self.in_ld_json = False
+        self.in_next_data = False
+        self._in_ignored_block = False
+        self._prod_title_depth = 0
+        self._byline_depth = 0
+        self._price_root_depth = 0
+        self._in_price_whole = False
+        self._in_price_symbol = False
+        self._in_offscreen_price = False
+        self._in_rating_count = False
+        self._facts_depth = 0
         self.title_parts: list[str] = []
         self.h1_parts: list[str] = []
+        self.product_title_parts: list[str] = []
+        self.byline_parts: list[str] = []
+        self.price_symbol_parts: list[str] = []
+        self.price_whole_parts: list[str] = []
+        self.offscreen_price_parts: list[str] = []
+        self.rating_popover_title: str = ""
+        self.rating_count_parts: list[str] = []
+        self.facts_parts: list[str] = []
         self.ld_json_blocks: list[str] = []
+        self.next_data_raw: str = ""
         self._cur_ld: list[str] = []
+        self._cur_next: list[str] = []
         self.meta: dict[str, str] = {}
+        self.priority_imgs: list[str] = []
         self.img_candidates: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         t = tag.lower()
+        is_void = t in _HTML_VOID_TAGS
         attr_map = {k.lower(): (v or "") for k, v in attrs if k}
+        el_id = attr_map.get("id", "").strip()
+        el_cls = attr_map.get("class", "").lower()
+
         if t == "title":
             self.in_title = True
-        elif t == "h1" and not self.h1_parts:
+        if t == "h1" and not self.h1_parts:
             self.in_h1 = True
-        elif t == "meta":
+        if el_id == "productTitle" and not is_void:
+            self._prod_title_depth = 1
+        elif self._prod_title_depth > 0 and not is_void:
+            self._prod_title_depth += 1
+
+        if el_id in {"bylineInfo", "brand"} and not is_void:
+            self._byline_depth = 1
+        elif self._byline_depth > 0 and not is_void:
+            self._byline_depth += 1
+
+        if (
+            el_id
+            in {"corePriceDisplay_desktop_feature_div", "apex_desktop", "corePrice_feature_div"}
+            and not is_void
+        ):
+            self._price_root_depth = 1
+        elif self._price_root_depth > 0 and not is_void:
+            self._price_root_depth += 1
+
+        if self._price_root_depth > 0 or "pricetopay" in el_cls:
+            if "a-price-whole" in el_cls and not self.price_whole_parts:
+                self._in_price_whole = True
+            elif "a-price-symbol" in el_cls and not self.price_symbol_parts:
+                self._in_price_symbol = True
+            elif "a-offscreen" in el_cls and not self.offscreen_price_parts:
+                self._in_offscreen_price = True
+
+        if el_id == "acrPopover" and not self.rating_popover_title:
+            self.rating_popover_title = attr_map.get("title", "").strip()
+        elif el_id == "acrCustomerReviewText" and not self.rating_count_parts:
+            self._in_rating_count = True
+
+        if (
+            el_id in {"productFactsDesktopExpander", "feature-bullets", "productDescription"}
+            and not is_void
+        ):
+            self._facts_depth = 1
+        elif self._facts_depth > 0 and not is_void:
+            self._facts_depth += 1
+
+        if t == "meta":
             key = (attr_map.get("property") or attr_map.get("name") or "").lower().strip()
             content = attr_map.get("content", "").strip()
             if key and content and key not in self.meta:
@@ -234,12 +439,37 @@ class _ProductPageParser(HTMLParser):
             rel = attr_map.get("rel", "").lower()
             href = attr_map.get("href", "").strip()
             if href and "image_src" in rel:
-                self.img_candidates.insert(0, href)
-        elif t == "script" and "ld+json" in attr_map.get("type", "").lower():
-            self.in_ld_json = True
-            self._cur_ld = []
+                self.priority_imgs.insert(0, href)
+        elif t == "style":
+            self._in_ignored_block = True
+        elif t == "script":
+            stype = attr_map.get("type", "").lower()
+            if "ld+json" in stype:
+                self.in_ld_json = True
+                self._cur_ld = []
+            elif el_id == "__NEXT_DATA__" and not self.next_data_raw:
+                self.in_next_data = True
+                self._cur_next = []
+            else:
+                self._in_ignored_block = True
         elif t == "img":
             alt = attr_map.get("alt", "").lower()
+            dyn_raw = attr_map.get("data-a-dynamic-image", "").strip()
+            best_dyn = ""
+            if dyn_raw.startswith("{"):
+                try:
+                    dyn_map = json.loads(html_module.unescape(dyn_raw))
+                    if isinstance(dyn_map, dict) and dyn_map:
+                        best_dyn = max(
+                            dyn_map.items(),
+                            key=lambda kv: (
+                                (kv[1][0] * kv[1][1])
+                                if isinstance(kv[1], list) and len(kv[1]) >= 2
+                                else 0
+                            ),
+                        )[0]
+                except Exception:
+                    best_dyn = ""
             srcset = (attr_map.get("data-srcset") or attr_map.get("srcset") or "").strip()
             best_srcset = ""
             if srcset:
@@ -248,6 +478,7 @@ class _ProductPageParser(HTMLParser):
                     best_srcset = parts[-1]
             src = (
                 attr_map.get("data-old-hires")
+                or best_dyn
                 or attr_map.get("data-zoom-image")
                 or best_srcset
                 or attr_map.get("src")
@@ -262,31 +493,81 @@ class _ProductPageParser(HTMLParser):
                 and "logo" not in alt
                 and "icon" not in alt
                 and "1x1" not in lower_src
+                and "pixel" not in lower_src
                 and "spacer" not in lower_src
                 and "sprite" not in lower_src
+                and not lower_src.endswith(".gif")
             ):
-                self.img_candidates.append(src)
+                if el_id in {"landingImage", "imgBlkFront", "main-image", "pdp-image"}:
+                    self.priority_imgs.insert(0, src)
+                else:
+                    self.img_candidates.append(src)
 
     def handle_endtag(self, tag: str) -> None:
         t = tag.lower()
+        if t in _HTML_VOID_TAGS:
+            return
         if t == "title":
             self.in_title = False
-        elif t == "h1":
+        if t == "h1":
             self.in_h1 = False
-        elif t == "script" and self.in_ld_json:
-            self.in_ld_json = False
-            block = "".join(self._cur_ld).strip()
-            if block:
-                self.ld_json_blocks.append(block)
-            self._cur_ld = []
+        if self._prod_title_depth > 0:
+            self._prod_title_depth -= 1
+        if self._byline_depth > 0:
+            self._byline_depth -= 1
+        if self._price_root_depth > 0:
+            self._price_root_depth -= 1
+        if t == "span":
+            self._in_price_whole = False
+            self._in_price_symbol = False
+            self._in_offscreen_price = False
+            self._in_rating_count = False
+        if self._facts_depth > 0:
+            if t in {"li", "p", "tr", "div"} and self.facts_parts:
+                self.facts_parts.append(" ")
+            self._facts_depth -= 1
+        if t == "style":
+            self._in_ignored_block = False
+        if t == "script":
+            self._in_ignored_block = False
+            if self.in_ld_json:
+                self.in_ld_json = False
+                block = "".join(self._cur_ld).strip()
+                if block:
+                    self.ld_json_blocks.append(block)
+                self._cur_ld = []
+            elif self.in_next_data:
+                self.in_next_data = False
+                self.next_data_raw = "".join(self._cur_next).strip()
+                self._cur_next = []
 
     def handle_data(self, data: str) -> None:
+        if self.in_ld_json:
+            self._cur_ld.append(data)
+            return
+        if self.in_next_data:
+            self._cur_next.append(data)
+            return
+        if self._in_ignored_block:
+            return
         if self.in_title:
             self.title_parts.append(data)
-        elif self.in_h1:
+        if self.in_h1:
             self.h1_parts.append(data)
-        elif self.in_ld_json:
-            self._cur_ld.append(data)
+        if self._prod_title_depth > 0:
+            self.product_title_parts.append(data)
+        if self._byline_depth > 0:
+            self.byline_parts.append(data)
+        if self._in_price_whole:
+            self.price_whole_parts.append(data)
+        if self._in_price_symbol:
+            self.price_symbol_parts.append(data)
+        if self._in_offscreen_price:
+            self.offscreen_price_parts.append(data)
+        if self._in_rating_count:
+            self.rating_count_parts.append(data)
+        if self._facts_depth > 0 and len(self.facts_parts) < 250:
+            self.facts_parts.append(data)
 
 
 def _safe_https_image_url(raw_src: str | None, base_url: str) -> str | None:
@@ -660,6 +941,516 @@ def synthetic_loomcraft_import(url: str, variant: str | None = None) -> Retailer
     )
 
 
+def _extract_amazon_script_fields(
+    html_text: str,
+) -> tuple[list[str], list[str], str | None]:
+    """Pull Amazon gallery URLs, variationValues sizes, and color from inline scripts."""
+    gallery_imgs: list[str] = []
+    sizes: list[str] = []
+    color_variant: str | None = None
+
+    m_ci = re.search(
+        r"['\"]colorImages['\"]\s*:\s*\{\s*['\"]initial['\"]\s*:\s*A\.\$\.parseJSON\('([^']+)'\)",
+        html_text,
+    )
+    if m_ci:
+        try:
+            raw_json = m_ci.group(1).encode("utf-8").decode("unicode_escape")
+            arr = json.loads(raw_json)
+            if isinstance(arr, list):
+                for item in arr:
+                    if isinstance(item, dict):
+                        src = item.get("hiRes") or item.get("large") or item.get("thumb")
+                        if isinstance(src, str) and src.startswith("https://"):
+                            gallery_imgs.append(src)
+        except Exception:
+            pass
+    else:
+        m_ci2 = re.search(
+            r"['\"]colorImages['\"]\s*:\s*\{\s*['\"]initial['\"]\s*:\s*(\[\{.*?\}\])\s*\}",
+            html_text,
+            re.S,
+        )
+        if m_ci2:
+            try:
+                arr = json.loads(m_ci2.group(1))
+                if isinstance(arr, list):
+                    for item in arr:
+                        if isinstance(item, dict):
+                            src = item.get("hiRes") or item.get("large")
+                            if isinstance(src, str) and src.startswith("https://"):
+                                gallery_imgs.append(src)
+            except Exception:
+                pass
+
+    m_var = re.search(
+        r"['\"]variationValues['\"]\s*:\s*(\{[^{}]*(?:\[[^\]]*\][^{}]*)*\})",
+        html_text,
+    )
+    if m_var:
+        try:
+            var_obj = json.loads(m_var.group(1))
+            if isinstance(var_obj, dict):
+                raw_sizes = var_obj.get("size_name")
+                if isinstance(raw_sizes, list):
+                    for sz in raw_sizes:
+                        clean = sanitize_text(str(sz), max_len=24)
+                        if clean and len(clean) <= 16:
+                            sizes.append(clean)
+                raw_colors = var_obj.get("color_name")
+                if isinstance(raw_colors, list) and raw_colors:
+                    color_variant = sanitize_text(str(raw_colors[0]), max_len=80) or None
+        except Exception:
+            pass
+
+    return gallery_imgs, sizes, color_variant
+
+
+def extract_product_from_html(
+    response_text: str,
+    *,
+    current_url: str,
+    canonical_key: str,
+    host_label: str,
+    fallback_title: str,
+    content_type: str = "text/html",
+    variant: str | None = None,
+    settings: Settings | None = None,
+    provenance_source: str = "https_retailer_fetch",
+    download_image: bool = True,
+) -> RetailerImportResult:
+    now = datetime.now(UTC)
+    parsed_title = fallback_title
+    parsed_brand = host_label
+    parsed_variant = (variant or "").strip()[:120]
+    image_url: str | None = None
+    gallery_urls: list[str] = []
+    parsed_category = detect_category_from_text(fallback_title, current_url)
+    parsed_chart_dict: dict[str, object] | None = None
+    chart_status = "needs_chart"
+    stock_by_size: dict[str, bool] = {}
+    provenance: dict[str, object] = {"title": provenance_source}
+    price_text: str | None = None
+    description: str | None = None
+    material: str | None = None
+    rating_text: str | None = None
+
+    def _add_gallery(src: str | None) -> None:
+        safe = _safe_https_image_url(src, current_url)
+        if safe and safe not in gallery_urls and len(gallery_urls) < 4:
+            gallery_urls.append(safe)
+
+    if response_text and _looks_like_bot_challenge(response_text):
+        return RetailerImportResult(
+            canonical_key=canonical_key,
+            url=current_url,
+            title=fallback_title,
+            brand=host_label,
+            variant=parsed_variant or "Standard",
+            category=parsed_category,
+            image_url=None,
+            chart_status="needs_chart",
+            source_kind="retailer_import",
+            tryon_supported=parsed_category in TRYON_ELIGIBLE_CATEGORIES,
+            is_sample=False,
+            chart=None,
+            provenance={"fetch": "interactive_challenge_fallback"},
+            details={
+                "source_url": current_url,
+                "retailer_name": host_label,
+                "fetch_note": (
+                    f"{host_label} asked for interactive verification on automated requests. "
+                    "Open the store page and use Read from Browser, paste Page HTML, "
+                    "or upload a screenshot below."
+                ),
+            },
+            observed_at=now,
+        )
+
+    if "application/json" in content_type or response_text.lstrip().startswith("{"):
+        try:
+            payload = json.loads(response_text)
+            prod = payload.get("product", payload)
+            parsed_title = sanitize_text(str(prod.get("title") or fallback_title), max_len=180)
+            if prod.get("vendor"):
+                parsed_brand = _clean_retailer_brand(str(prod["vendor"]), parsed_brand)
+            ptype = sanitize_text(str(prod.get("product_type") or ""), max_len=120)
+            tags = sanitize_text(str(prod.get("tags") or ""), max_len=240)
+            parsed_category = detect_category_from_text(
+                f"{parsed_title} {ptype} {tags}", current_url
+            )
+            imgs = prod.get("images") or []
+            if isinstance(imgs, list):
+                for img_item in imgs:
+                    if isinstance(img_item, dict) and img_item.get("src"):
+                        _add_gallery(str(img_item["src"]))
+            if isinstance(prod.get("image"), dict) and prod["image"].get("src"):
+                _add_gallery(str(prod["image"]["src"]))
+            image_url = gallery_urls[0] if gallery_urls else None
+            variants_list = prod.get("variants") or []
+            for v in variants_list:
+                if isinstance(v, dict):
+                    if not price_text and v.get("price") is not None:
+                        price_text = _format_price_text("USD", v["price"])
+                    if v.get("option1"):
+                        lbl = sanitize_text(str(v["option1"]), max_len=24)
+                        if lbl and "available" in v:
+                            stock_by_size[lbl] = bool(v["available"])
+            body_html = str(prod.get("body_html") or "")
+            if body_html:
+                description = sanitize_text(body_html, max_len=400) or None
+                material = _extract_material_from_text(description or "")
+                table_chart = extract_chart_from_html(body_html, category_hint=parsed_category)
+                if table_chart is not None:
+                    parsed_chart_dict = {
+                        "chart_kind": table_chart.chart_kind,
+                        "unit": table_chart.unit,
+                        "measurement_basis": table_chart.measurement_basis,
+                        "source": "retailer_html_table",
+                        "rows": table_chart.rows,
+                        "review_notes": [],
+                    }
+                    chart_status = (
+                        "needs_confirmation" if table_chart.needs_confirmation else "ready"
+                    )
+                    provenance["chart"] = "shopify_body_html_table"
+        except Exception:
+            pass
+    elif response_text:
+        page_parser = _ProductPageParser()
+        page_parser.feed(response_text[:MAX_HTML_PARSE_CHARS])
+        ld_prod = _extract_ld_product(page_parser.ld_json_blocks)
+
+        og_title = page_parser.meta.get("og:title") or page_parser.meta.get("twitter:title")
+        prod_title = sanitize_text(" ".join(page_parser.product_title_parts), max_len=180)
+        h1_title = sanitize_text(" ".join(page_parser.h1_parts), max_len=180)
+        doc_title = _clean_title_suffixes("".join(page_parser.title_parts))
+        ld_name = sanitize_text(str(ld_prod.get("name") or ""), max_len=180)
+        cleaned_og = _clean_title_suffixes(og_title or "") if og_title else ""
+        parsed_title = (
+            prod_title or ld_name or cleaned_og or h1_title or doc_title or fallback_title
+        )
+
+        ld_brand = ld_prod.get("brand")
+        dom_brand = sanitize_text(" ".join(page_parser.byline_parts), max_len=120)
+        if isinstance(ld_brand, dict) and ld_brand.get("name"):
+            parsed_brand = _clean_retailer_brand(str(ld_brand["name"]), parsed_brand)
+        elif isinstance(ld_brand, str) and ld_brand.strip():
+            parsed_brand = _clean_retailer_brand(ld_brand, parsed_brand)
+        elif dom_brand:
+            parsed_brand = _clean_retailer_brand(dom_brand, parsed_brand)
+        elif page_parser.meta.get("product:brand") or page_parser.meta.get("og:site_name"):
+            meta_brand = (
+                page_parser.meta.get("product:brand") or page_parser.meta.get("og:site_name") or ""
+            )
+            parsed_brand = _clean_retailer_brand(meta_brand, parsed_brand)
+
+        ld_cat = sanitize_text(str(ld_prod.get("category") or ""), max_len=120)
+        ld_desc = sanitize_text(str(ld_prod.get("description") or ""), max_len=400)
+        og_desc = sanitize_text(
+            page_parser.meta.get("og:description") or page_parser.meta.get("description") or "",
+            max_len=400,
+        )
+        facts_desc = sanitize_text(" ".join(page_parser.facts_parts), max_len=400)
+        description = ld_desc or facts_desc or og_desc or None
+        parsed_category = detect_category_from_text(
+            f"{parsed_title} {ld_cat} {description or ''}", current_url
+        )
+
+        ld_price, ld_material, ld_color, ld_rating = _extract_ld_offers_and_meta(
+            ld_prod, stock_by_size
+        )
+        dom_price_sym = sanitize_text("".join(page_parser.price_symbol_parts), max_len=8)
+        dom_price_whole = sanitize_text("".join(page_parser.price_whole_parts), max_len=32).rstrip(
+            "."
+        )
+        dom_offscreen_price = sanitize_text("".join(page_parser.offscreen_price_parts), max_len=32)
+        dom_price = (
+            f"{dom_price_sym}{dom_price_whole}"
+            if dom_price_whole
+            else (dom_offscreen_price or None)
+        )
+        price_text = (
+            ld_price
+            or dom_price
+            or _format_price_text(
+                page_parser.meta.get("product:price:currency")
+                or page_parser.meta.get("og:price:currency"),
+                page_parser.meta.get("product:price:amount")
+                or page_parser.meta.get("og:price:amount"),
+            )
+        )
+        material = (
+            ld_material
+            or _extract_material_from_text(facts_desc)
+            or _extract_material_from_text(description or "")
+            or _extract_material_from_text(parsed_title)
+        )
+
+        dom_rating: str | None = None
+        if page_parser.rating_popover_title:
+            m_rate = re.search(r"(\d+(?:\.\d+)?)\s*out of\s*5", page_parser.rating_popover_title)
+            cnt_raw = sanitize_text("".join(page_parser.rating_count_parts), max_len=24).strip(
+                "() "
+            )
+            if m_rate:
+                dom_rating = (
+                    f"{m_rate.group(1)} / 5 ({cnt_raw} reviews)"
+                    if cnt_raw and cnt_raw[0].isdigit()
+                    else f"{m_rate.group(1)} / 5"
+                )[:64]
+        rating_text = ld_rating or dom_rating
+
+        amz_imgs, amz_sizes, amz_color = _extract_amazon_script_fields(
+            response_text[:MAX_HTML_PARSE_CHARS]
+        )
+        if not parsed_variant and (ld_color or amz_color):
+            parsed_variant = ld_color or amz_color or ""
+        if not stock_by_size and amz_sizes:
+            for sz in amz_sizes:
+                stock_by_size[sz] = True
+
+        ld_img = ld_prod.get("image")
+        if isinstance(ld_img, str):
+            _add_gallery(ld_img)
+        elif isinstance(ld_img, list):
+            for entry in ld_img:
+                _add_gallery(entry.get("url") if isinstance(entry, dict) else str(entry))
+        elif isinstance(ld_img, dict) and ld_img.get("url"):
+            _add_gallery(str(ld_img["url"]))
+
+        for p_img in page_parser.priority_imgs:
+            _add_gallery(p_img)
+        for amz_img in amz_imgs:
+            _add_gallery(amz_img)
+        _add_gallery(page_parser.meta.get("og:image:secure_url"))
+        _add_gallery(page_parser.meta.get("og:image"))
+        _add_gallery(page_parser.meta.get("twitter:image"))
+        for cand in page_parser.img_candidates[:8]:
+            _add_gallery(cand)
+        image_url = gallery_urls[0] if gallery_urls else None
+
+        table_chart = extract_chart_from_html(
+            response_text[:MAX_HTML_PARSE_CHARS], category_hint=parsed_category
+        )
+        if table_chart is not None:
+            parsed_chart_dict = {
+                "chart_kind": table_chart.chart_kind,
+                "unit": table_chart.unit,
+                "measurement_basis": table_chart.measurement_basis,
+                "source": "retailer_html_table",
+                "rows": table_chart.rows,
+                "review_notes": [],
+            }
+            chart_status = "needs_confirmation" if table_chart.needs_confirmation else "ready"
+            provenance["chart"] = "https_html_table"
+        else:
+            provenance["chart"] = "awaiting_chart_input"
+
+    if parsed_chart_dict is None and "chart" not in provenance:
+        provenance["chart"] = "awaiting_chart_input"
+
+    image_bytes_b64 = (
+        _fetch_verified_image_b64(image_url, settings=settings, referer_url=current_url)
+        if (download_image and settings is not None)
+        else None
+    )
+    details_payload: dict[str, Any] = {
+        "source_url": current_url,
+        "retailer_name": host_label,
+        "price_text": price_text,
+        "description": description,
+        "material": material,
+        "rating_text": rating_text,
+        "gallery_urls": gallery_urls,
+        "fetch_note": None,
+    }
+
+    return RetailerImportResult(
+        canonical_key=canonical_key,
+        url=current_url,
+        title=parsed_title,
+        brand=parsed_brand,
+        variant=parsed_variant or "Standard",
+        category=parsed_category,
+        image_url=image_url,
+        chart_status=chart_status,
+        source_kind="retailer_import",
+        tryon_supported=parsed_category in TRYON_ELIGIBLE_CATEGORIES,
+        is_sample=False,
+        chart=parsed_chart_dict,
+        stock_by_size=stock_by_size,
+        provenance=provenance,
+        details=details_payload,
+        image_bytes_b64=image_bytes_b64,
+        observed_at=now,
+    )
+
+
+def import_product_from_page_snapshot(
+    url: str,
+    *,
+    settings: Settings,
+    variant: str | None = None,
+    html: str | None = None,
+    extracted: dict[str, Any] | None = None,
+) -> RetailerImportResult:
+    """Build a complete RetailerImportResult from user-supplied browser HTML or DOM snapshot."""
+    clean_url = validate_public_url(url, allow_http_for_nonfetch=True, check_dns=False)
+    parsed = urlparse(clean_url)
+    host = (parsed.hostname or "").lower()
+    host_label = _friendly_retailer_name(host)
+    fallback_title = _human_fallback_title(host_label, parsed.path)
+    canonical_key = f"url:{host}:{parsed.path.rstrip('/')}:{(variant or 'standard').lower()}"[:240]
+
+    base: RetailerImportResult | None = None
+    if html and html.strip():
+        base = extract_product_from_html(
+            html[:MAX_HTML_PARSE_CHARS],
+            current_url=clean_url,
+            canonical_key=canonical_key,
+            host_label=host_label,
+            fallback_title=fallback_title,
+            variant=variant,
+            settings=settings,
+            provenance_source="browser_html_upload",
+            download_image=False,
+        )
+
+    ext = extracted or {}
+    raw_title = sanitize_text(str(ext.get("title") or ""), max_len=180)
+    title = (
+        _clean_title_suffixes(raw_title) if raw_title else (base.title if base else fallback_title)
+    ) or fallback_title
+    raw_brand = sanitize_text(str(ext.get("brand") or ""), max_len=120)
+    brand = (
+        _clean_retailer_brand(raw_brand, host_label)
+        if raw_brand
+        else (base.brand if base else host_label)
+    )
+    resolved_variant = (
+        sanitize_text(str(ext.get("variant") or variant or ""), max_len=120)
+        or (base.variant if base else "Standard")
+    )[:120]
+    description = sanitize_text(str(ext.get("description") or ""), max_len=400) or (
+        str(base.details.get("description") or "") if base else ""
+    )
+    material = (
+        sanitize_text(str(ext.get("material") or ""), max_len=90)
+        or (str(base.details.get("material") or "") if base else "")
+        or _extract_material_from_text(f"{description} {title}")
+    )
+    price_text = sanitize_text(str(ext.get("price_text") or ""), max_len=48) or (
+        base.details.get("price_text") if base else None
+    )
+    rating_text = sanitize_text(str(ext.get("rating_text") or ""), max_len=64) or (
+        base.details.get("rating_text") if base else None
+    )
+
+    explicit_cat = str(ext.get("category") or "").strip().lower()
+    allowed_cats = {"tshirt", "top", "shirt", "dress", "outerwear", "shoes", "trousers"}
+    category = (
+        explicit_cat
+        if explicit_cat in allowed_cats
+        else detect_category_from_text(
+            f"{title} {description} {base.category if base else ''}", clean_url
+        )
+    )
+
+    gallery_urls: list[str] = []
+    raw_gallery: list[str] = []
+    if ext.get("image_url"):
+        raw_gallery.append(str(ext["image_url"]))
+    if isinstance(ext.get("gallery_urls"), list):
+        raw_gallery.extend(str(u) for u in ext["gallery_urls"])
+    if base and base.details.get("gallery_urls"):
+        raw_gallery.extend(str(u) for u in base.details["gallery_urls"])
+    for raw_u in raw_gallery:
+        safe = _safe_https_image_url(raw_u, clean_url)
+        if safe and safe not in gallery_urls and len(gallery_urls) < 4:
+            gallery_urls.append(safe)
+    image_url = gallery_urls[0] if gallery_urls else (base.image_url if base else None)
+
+    stock_by_size: dict[str, bool] = dict(base.stock_by_size) if base else {}
+    raw_sizes = ext.get("available_sizes")
+    if isinstance(raw_sizes, list):
+        for s_item in raw_sizes:
+            clean_sz = sanitize_text(str(s_item), max_len=24)
+            if clean_sz and len(clean_sz) <= 16:
+                stock_by_size.setdefault(clean_sz, True)
+
+    chart_dict: dict[str, object] | None = base.chart if base else None
+    chart_status = base.chart_status if base else "needs_chart"
+    chart_prov = (
+        str(base.provenance.get("chart") or "awaiting_chart_input")
+        if base
+        else "awaiting_chart_input"
+    )
+
+    chart_rows = ext.get("chart_rows")
+    chart_html = str(ext.get("chart_html") or "")
+    if isinstance(chart_rows, list) and chart_rows:
+        chart_dict = {
+            "chart_kind": str(
+                ext.get("chart_kind")
+                or ("garment" if category in {"tshirt", "top", "shirt"} else "body")
+            ),
+            "unit": str(ext.get("chart_unit") or "cm"),
+            "measurement_basis": str(ext.get("measurement_basis") or "circumference"),
+            "source": "retailer_html_table",
+            "rows": chart_rows,
+            "review_notes": [],
+        }
+        chart_status = "ready"
+        chart_prov = "browser_snapshot_table"
+    elif chart_html.strip() and chart_dict is None:
+        parsed_tbl = extract_chart_from_html(chart_html, category_hint=category)
+        if parsed_tbl is not None:
+            chart_dict = {
+                "chart_kind": str(ext.get("chart_kind") or parsed_tbl.chart_kind),
+                "unit": str(ext.get("chart_unit") or parsed_tbl.unit),
+                "measurement_basis": str(
+                    ext.get("measurement_basis") or parsed_tbl.measurement_basis
+                ),
+                "source": "retailer_html_table",
+                "rows": parsed_tbl.rows,
+                "review_notes": [],
+            }
+            chart_status = "needs_confirmation" if parsed_tbl.needs_confirmation else "ready"
+            chart_prov = "browser_snapshot_html_table"
+
+    image_bytes_b64 = _fetch_verified_image_b64(image_url, settings=settings, referer_url=clean_url)
+
+    return RetailerImportResult(
+        canonical_key=canonical_key,
+        url=clean_url,
+        title=title,
+        brand=brand,
+        variant=resolved_variant or "Standard",
+        category=category,
+        image_url=image_url,
+        chart_status=chart_status,
+        source_kind="retailer_import",
+        tryon_supported=category in TRYON_ELIGIBLE_CATEGORIES,
+        is_sample=False,
+        chart=chart_dict,
+        stock_by_size=stock_by_size,
+        provenance={"title": "browser_page_import", "chart": chart_prov},
+        details={
+            "source_url": clean_url,
+            "retailer_name": host_label,
+            "price_text": price_text,
+            "description": description or None,
+            "material": material or None,
+            "rating_text": rating_text,
+            "gallery_urls": gallery_urls,
+            "fetch_note": None,
+        },
+        image_bytes_b64=image_bytes_b64,
+        observed_at=datetime.now(UTC),
+    )
+
+
 def fetch_permitted_retailer_product(
     url: str, *, settings: Settings, variant: str | None = None
 ) -> RetailerImportResult:
@@ -672,19 +1463,14 @@ def fetch_permitted_retailer_product(
         return synthetic_loomcraft_import(clean_url, variant=variant)
 
     now = datetime.now(UTC)
-    host_label = (
-        sanitize_text(host.replace("www.", "").split(".")[0].title(), max_len=80) or "Retailer"
-    )
-    slug_part = sanitize_text(
-        (parsed.path.rstrip("/").split("/")[-1] or "Garment").replace("-", " ").title(), max_len=100
-    )
-    fallback_title = f"{host_label} {slug_part}"[:180]
+    host_label = _friendly_retailer_name(host)
+    fallback_title = _human_fallback_title(host_label, parsed.path)
     canonical_key = f"url:{host}:{parsed.path.rstrip('/')}:{(variant or 'standard').lower()}"[:240]
 
     # Never fetch outbound HTTP unless PAGE_FETCHER_PROVIDER=http AND host is permitted over HTTPS
     allow_any_public = "*" in settings.allowed_retailer_hosts
     is_allowlisted = allow_any_public or host in settings.allowed_retailer_hosts
-    inferred_category = detect_category_from_text(slug_part, clean_url)
+    inferred_category = detect_category_from_text(fallback_title, clean_url)
     can_tryon_fallback = inferred_category in TRYON_ELIGIBLE_CATEGORIES
 
     if settings.page_fetcher_provider != "http" or not is_allowlisted or parsed.scheme != "https":
@@ -707,7 +1493,7 @@ def fetch_permitted_retailer_product(
                 "retailer_name": host_label,
                 "fetch_note": (
                     "Only HTTPS product links can be fetched automatically; "
-                    "add product details or upload the size chart below."
+                    "add product details or use Read from Browser / upload HTML below."
                 ),
             },
             observed_at=now,
@@ -721,10 +1507,18 @@ def fetch_permitted_retailer_product(
     request_headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            "(KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
         ),
-        "Accept": "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
-        "Accept-Language": "en-US,en;q=0.9",
+        "Accept": (
+            "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"
+        ),
+        "Accept-Language": "en-IN,en-GB;q=0.9,en-US;q=0.8,en;q=0.7",
+        "Accept-Encoding": "gzip, deflate",
+        "Upgrade-Insecure-Requests": "1",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "none",
+        "Sec-Fetch-User": "?1",
     }
     try:
         with httpx.Client(
@@ -756,24 +1550,34 @@ def fetch_permitted_retailer_product(
     except AppError:
         raise
     except httpx.HTTPStatusError as exc:
+        final_host = (urlparse(current).hostname or host).lower()
+        final_label = _friendly_retailer_name(final_host)
         fetch_error_note = (
-            f"{host_label} blocked automated page reading (HTTP {exc.response.status_code}). "
-            "Upload the item photo and chart screenshot or enter the chart below."
+            f"{final_label} blocked automated server reading (HTTP {exc.response.status_code}). "
+            "Open the store link and use Read from Browser, paste the page HTML, "
+            "or upload a screenshot below."
         )
     except Exception:
+        final_host = (urlparse(current).hostname or host).lower()
+        final_label = _friendly_retailer_name(final_host)
         fetch_error_note = (
-            f"Could not load the full page from {host_label}. "
-            "Upload the item photo and chart below to continue sizing."
+            f"Could not load the full page from {final_label}. "
+            "Use Read from Browser, paste page HTML, or upload the item photo and chart below."
         )
+
+    final_parsed = urlparse(current)
+    final_host = (final_parsed.hostname or host).lower()
+    final_host_label = _friendly_retailer_name(final_host)
+    final_fallback_title = _human_fallback_title(final_host_label, final_parsed.path)
 
     if fetch_error_note is not None:
         return RetailerImportResult(
             canonical_key=canonical_key,
-            url=clean_url,
-            title=fallback_title,
-            brand=host_label,
+            url=current,
+            title=final_fallback_title,
+            brand=final_host_label,
             variant=(variant or "Standard").strip()[:120],
-            category=inferred_category,
+            category=detect_category_from_text(final_fallback_title, current),
             image_url=None,
             chart_status="needs_chart",
             source_kind="retailer_import",
@@ -782,193 +1586,22 @@ def fetch_permitted_retailer_product(
             chart=None,
             provenance={"fetch": "fallback_blocked_or_timeout"},
             details={
-                "source_url": clean_url,
-                "retailer_name": host_label,
+                "source_url": current,
+                "retailer_name": final_host_label,
                 "fetch_note": fetch_error_note,
             },
             observed_at=now,
         )
 
-    parsed_title = fallback_title
-    parsed_brand = host_label
-    parsed_variant = (variant or "").strip()[:120]
-    image_url: str | None = None
-    gallery_urls: list[str] = []
-    parsed_category = inferred_category
-    parsed_chart_dict: dict[str, object] | None = None
-    chart_status = "needs_chart"
-    stock_by_size: dict[str, bool] = {}
-    provenance: dict[str, object] = {"title": "https_retailer_fetch"}
-    price_text: str | None = None
-    description: str | None = None
-    material: str | None = None
-    rating_text: str | None = None
-
-    def _add_gallery(src: str | None) -> None:
-        safe = _safe_https_image_url(src, current)
-        if safe and safe not in gallery_urls and len(gallery_urls) < 4:
-            gallery_urls.append(safe)
-
-    if "application/json" in content_type or response_text.lstrip().startswith("{"):
-        try:
-            payload = json.loads(response_text)
-            prod = payload.get("product", payload)
-            parsed_title = sanitize_text(str(prod.get("title") or fallback_title), max_len=180)
-            if prod.get("vendor"):
-                parsed_brand = sanitize_text(str(prod["vendor"]), max_len=100) or parsed_brand
-            ptype = sanitize_text(str(prod.get("product_type") or ""), max_len=120)
-            tags = sanitize_text(str(prod.get("tags") or ""), max_len=240)
-            parsed_category = detect_category_from_text(f"{parsed_title} {ptype} {tags}", current)
-            imgs = prod.get("images") or []
-            if isinstance(imgs, list):
-                for img_item in imgs:
-                    if isinstance(img_item, dict) and img_item.get("src"):
-                        _add_gallery(str(img_item["src"]))
-            if isinstance(prod.get("image"), dict) and prod["image"].get("src"):
-                _add_gallery(str(prod["image"]["src"]))
-            image_url = gallery_urls[0] if gallery_urls else None
-            variants_list = prod.get("variants") or []
-            for v in variants_list:
-                if isinstance(v, dict):
-                    if not price_text and v.get("price") is not None:
-                        price_text = _format_price_text("USD", v["price"])
-                    if v.get("option1"):
-                        lbl = sanitize_text(str(v["option1"]), max_len=24)
-                        if lbl and "available" in v:
-                            stock_by_size[lbl] = bool(v["available"])
-            body_html = str(prod.get("body_html") or "")
-            if body_html:
-                description = sanitize_text(body_html, max_len=400) or None
-                table_chart = extract_chart_from_html(body_html, category_hint=parsed_category)
-                if table_chart is not None:
-                    parsed_chart_dict = {
-                        "chart_kind": table_chart.chart_kind,
-                        "unit": table_chart.unit,
-                        "measurement_basis": table_chart.measurement_basis,
-                        "source": "retailer_html_table",
-                        "rows": table_chart.rows,
-                        "review_notes": [],
-                    }
-                    chart_status = (
-                        "needs_confirmation" if table_chart.needs_confirmation else "ready"
-                    )
-                    provenance["chart"] = "shopify_body_html_table"
-        except Exception:
-            pass
-    elif response_text:
-        page_parser = _ProductPageParser()
-        page_parser.feed(response_text[:300_000])
-        ld_prod = _extract_ld_product(page_parser.ld_json_blocks)
-
-        og_title = page_parser.meta.get("og:title") or page_parser.meta.get("twitter:title")
-        h1_title = sanitize_text(" ".join(page_parser.h1_parts), max_len=180)
-        doc_title = sanitize_text("".join(page_parser.title_parts), max_len=180)
-        ld_name = sanitize_text(str(ld_prod.get("name") or ""), max_len=180)
-        parsed_title = (
-            ld_name
-            or sanitize_text(og_title or "", max_len=180)
-            or h1_title
-            or doc_title
-            or fallback_title
-        )
-
-        ld_brand = ld_prod.get("brand")
-        if isinstance(ld_brand, dict) and ld_brand.get("name"):
-            parsed_brand = sanitize_text(str(ld_brand["name"]), max_len=100) or parsed_brand
-        elif isinstance(ld_brand, str) and ld_brand.strip():
-            parsed_brand = sanitize_text(ld_brand, max_len=100) or parsed_brand
-        elif page_parser.meta.get("product:brand") or page_parser.meta.get("og:site_name"):
-            meta_brand = (
-                page_parser.meta.get("product:brand") or page_parser.meta.get("og:site_name") or ""
-            )
-            parsed_brand = sanitize_text(meta_brand, max_len=100) or parsed_brand
-
-        ld_cat = sanitize_text(str(ld_prod.get("category") or ""), max_len=120)
-        ld_desc = sanitize_text(str(ld_prod.get("description") or ""), max_len=400)
-        og_desc = sanitize_text(
-            page_parser.meta.get("og:description") or page_parser.meta.get("description") or "",
-            max_len=400,
-        )
-        description = ld_desc or og_desc or None
-        parsed_category = detect_category_from_text(
-            f"{parsed_title} {ld_cat} {description or ''}", current
-        )
-
-        ld_price, ld_material, ld_color, ld_rating = _extract_ld_offers_and_meta(
-            ld_prod, stock_by_size
-        )
-        price_text = ld_price or _format_price_text(
-            page_parser.meta.get("product:price:currency")
-            or page_parser.meta.get("og:price:currency"),
-            page_parser.meta.get("product:price:amount") or page_parser.meta.get("og:price:amount"),
-        )
-        material = ld_material
-        rating_text = ld_rating
-        if not parsed_variant and ld_color:
-            parsed_variant = ld_color
-
-        ld_img = ld_prod.get("image")
-        if isinstance(ld_img, str):
-            _add_gallery(ld_img)
-        elif isinstance(ld_img, list):
-            for entry in ld_img:
-                _add_gallery(entry.get("url") if isinstance(entry, dict) else str(entry))
-        elif isinstance(ld_img, dict) and ld_img.get("url"):
-            _add_gallery(str(ld_img["url"]))
-
-        _add_gallery(page_parser.meta.get("og:image:secure_url"))
-        _add_gallery(page_parser.meta.get("og:image"))
-        _add_gallery(page_parser.meta.get("twitter:image"))
-        for cand in page_parser.img_candidates[:6]:
-            _add_gallery(cand)
-        image_url = gallery_urls[0] if gallery_urls else None
-
-        table_chart = extract_chart_from_html(response_text, category_hint=parsed_category)
-        if table_chart is not None:
-            parsed_chart_dict = {
-                "chart_kind": table_chart.chart_kind,
-                "unit": table_chart.unit,
-                "measurement_basis": table_chart.measurement_basis,
-                "source": "retailer_html_table",
-                "rows": table_chart.rows,
-                "review_notes": [],
-            }
-            chart_status = "needs_confirmation" if table_chart.needs_confirmation else "ready"
-            provenance["chart"] = "https_html_table"
-        else:
-            provenance["chart"] = "awaiting_chart_input"
-
-    if parsed_chart_dict is None and "chart" not in provenance:
-        provenance["chart"] = "awaiting_chart_input"
-
-    image_bytes_b64 = _fetch_verified_image_b64(image_url, settings=settings, referer_url=current)
-    details_payload: dict[str, Any] = {
-        "source_url": current,
-        "retailer_name": host_label,
-        "price_text": price_text,
-        "description": description,
-        "material": material,
-        "rating_text": rating_text,
-        "gallery_urls": gallery_urls,
-        "fetch_note": None,
-    }
-
-    return RetailerImportResult(
+    return extract_product_from_html(
+        response_text,
+        current_url=current,
         canonical_key=canonical_key,
-        url=current,
-        title=parsed_title,
-        brand=parsed_brand,
-        variant=parsed_variant or "Standard",
-        category=parsed_category,
-        image_url=image_url,
-        chart_status=chart_status,
-        source_kind="retailer_import",
-        tryon_supported=parsed_category in TRYON_ELIGIBLE_CATEGORIES,
-        is_sample=False,
-        chart=parsed_chart_dict,
-        stock_by_size=stock_by_size,
-        provenance=provenance,
-        details=details_payload,
-        image_bytes_b64=image_bytes_b64,
-        observed_at=now,
+        host_label=final_host_label,
+        fallback_title=final_fallback_title,
+        content_type=content_type,
+        variant=variant,
+        settings=settings,
+        provenance_source="https_retailer_fetch",
+        download_image=True,
     )

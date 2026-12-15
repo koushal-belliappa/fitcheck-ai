@@ -27,6 +27,7 @@ async function bootstrap() {
         <App resolvedFront={resolvedFront} resolvedSignIn={resolvedSignIn} />
       </StrictMode>
     );
+    (window as Window & { __FITCHECK_HYDRATED__?: boolean }).__FITCHECK_HYDRATED__ = true;
     return;
   }
 
@@ -35,6 +36,7 @@ async function bootstrap() {
       <App />
     </StrictMode>
   );
+  (window as Window & { __FITCHECK_HYDRATED__?: boolean }).__FITCHECK_HYDRATED__ = true;
 }
 
 void bootstrap();
