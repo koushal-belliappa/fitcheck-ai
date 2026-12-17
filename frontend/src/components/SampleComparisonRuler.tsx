@@ -65,7 +65,7 @@ export function SampleComparisonRuler() {
     <section
       id="sample-comparison"
       aria-labelledby="sample-comparison-heading"
-      className="border-b border-[var(--line)] bg-[var(--surface)] py-12 sm:py-16"
+      className="defer-section border-b border-[var(--line)] bg-[var(--surface)] py-12 sm:py-16"
     >
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
         {/* Aligned 2D Tailor Ruler Bar (receives Beat 2 scroll tape alignment) */}

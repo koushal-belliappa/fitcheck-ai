@@ -1963,7 +1963,7 @@ def resolve_product(
             )
         )
         cached_exp = _as_utc(cached.cached_until) if cached else None
-        if cached and cached_exp and cached_exp > now:
+        if cached and cached_exp and cached_exp > now and cached.image_url is not None:
             increment_counter(db, "import_cache_hit")
             return _product_to_summary(cached)
 

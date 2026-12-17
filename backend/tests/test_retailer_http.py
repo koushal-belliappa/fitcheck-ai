@@ -320,3 +320,174 @@ def test_import_page_snapshot_parses_plain_copied_text_and_table() -> None:
     assert res.image_url == "https://cdn.example.com/graphic-tee.jpg"
     assert res.chart_status == "ready"
     assert res.chart is not None and len(res.chart["rows"]) == 3  # type: ignore[arg-type]
+
+
+def test_next_data_productgroup_multi_og_and_shopify_enrichment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from io import BytesIO
+
+    from PIL import Image
+
+    buf = BytesIO()
+    Image.new("RGB", (120, 140), color=(18, 61, 50)).save(buf, format="PNG")
+    png_bytes = buf.getvalue()
+
+    html_next = """
+    <html>
+      <head>
+        <meta property="og:image" content="https://cdn.shop.example/og-1.png" />
+        <meta property="og:image" content="https://cdn.shop.example/og-2.png" />
+        <script type="application/ld+json">
+          {
+            "@type": "ProductGroup",
+            "name": "Heavy Knit Overshirt",
+            "brand": [{"@type": "Brand", "name": "Nordic Loom"}],
+            "image": [{"@type": "ImageObject", "contentUrl": "https://cdn.shop.example/ld-1.png"}],
+            "hasVariant": [
+              {
+                "color": "Sage",
+                "size": "M",
+                "image": "https://cdn.shop.example/var-1.png",
+                "offers": {"priceCurrency": "USD", "price": "68", "availability": "https://schema.org/InStock"}
+              },
+              {
+                "size": "L",
+                "offers": {"priceCurrency": "USD", "price": "68", "availability": "https://schema.org/OutOfStock"}
+              }
+            ]
+          }
+        </script>
+        <script id="__NEXT_DATA__" type="application/json">
+          {
+            "props":{"pageProps":{"product":{
+              "material":"100% Cotton","averageRating":4.9,"ratingCount":31
+            }}}
+          }
+        </script>
+      </head>
+      <body>
+        <table>
+          <tr><th>Size</th><th>Chest (cm)</th></tr>
+          <tr><td>M</td><td>98-102</td></tr>
+          <tr><td>L</td><td>103-108</td></tr>
+        </table>
+      </body>
+    </html>
+    """
+
+    def fake_get(self: httpx.Client, url: str, **kwargs: object) -> httpx.Response:
+        if url.endswith(".png"):
+            # Image #1 rejects cross-origin Referer and succeeds cleanly without Referer
+            if "referer" in {k.lower() for k in self.headers.keys()}:
+                return httpx.Response(status_code=403, request=httpx.Request("GET", url))
+            return httpx.Response(
+                status_code=200,
+                headers={"content-type": "image/png"},
+                content=png_bytes,
+                request=httpx.Request("GET", url),
+            )
+        return httpx.Response(
+            status_code=200,
+            headers={"content-type": "text/html; charset=utf-8"},
+            text=html_next,
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(
+        "socket.getaddrinfo", lambda host, port: [(2, 1, 6, "", ("93.184.216.34", 0))]
+    )
+    monkeypatch.setattr(httpx.Client, "get", fake_get)
+
+    settings = Settings(page_fetcher_provider="http", allowed_retailer_hosts=["*"])
+    res = fetch_permitted_retailer_product(
+        "https://shop.example/items/heavy-knit-overshirt", settings=settings
+    )
+    assert res.title == "Heavy Knit Overshirt"
+    assert res.brand == "Nordic Loom"
+    assert res.variant == "Sage"
+    assert res.details["price_text"] == "$68"
+    assert res.details["material"] == "100% Cotton"
+    assert res.details["rating_text"] == "4.9 / 5 (31 reviews)"
+    assert res.stock_by_size == {"M": True, "L": False}
+    assert len(res.details["gallery_urls"]) >= 4
+    assert res.image_bytes_b64 is not None
+
+
+def test_shopify_json_enrichment_fills_missing_gallery_price_and_chart(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from io import BytesIO
+
+    from PIL import Image
+
+    buf = BytesIO()
+    Image.new("RGB", (120, 140), color=(36, 105, 87)).save(buf, format="PNG")
+    png_bytes = buf.getvalue()
+
+    html_shell = """
+    <html>
+      <head><title>Alpine Merino Crew Tee — TrailThread</title></head>
+      <body><h1>Alpine Merino Crew Tee</h1></body>
+    </html>
+    """
+    shopify_payload = {
+        "product": {
+            "title": "Alpine Merino Crew Tee",
+            "vendor": "TrailThread",
+            "product_type": "T-Shirt",
+            "body_html": (
+                "<p>100% Merino Wool midweight knit.</p>"
+                "<table><tr><th>Size</th><th>Chest (cm)</th></tr>"
+                "<tr><td>S</td><td>92-96</td></tr>"
+                "<tr><td>M</td><td>98-102</td></tr></table>"
+            ),
+            "images": [
+                {"src": "https://cdn.trailthread.example/tee-front.png"},
+                {"src": "https://cdn.trailthread.example/tee-back.png"},
+            ],
+            "variants": [
+                {"option1": "S", "price": "54.00", "available": True},
+                {"option1": "M", "price": "54.00", "available": False},
+            ],
+        }
+    }
+
+    def fake_get(self: httpx.Client, url: str, **kwargs: object) -> httpx.Response:
+        if url.endswith(".json"):
+            return httpx.Response(
+                status_code=200,
+                headers={"content-type": "application/json"},
+                json=shopify_payload,
+                request=httpx.Request("GET", url),
+            )
+        if url.endswith(".png"):
+            return httpx.Response(
+                status_code=200,
+                headers={"content-type": "image/png"},
+                content=png_bytes,
+                request=httpx.Request("GET", url),
+            )
+        return httpx.Response(
+            status_code=200,
+            headers={"content-type": "text/html"},
+            text=html_shell,
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(
+        "socket.getaddrinfo", lambda host, port: [(2, 1, 6, "", ("93.184.216.34", 0))]
+    )
+    monkeypatch.setattr(httpx.Client, "get", fake_get)
+
+    settings = Settings(page_fetcher_provider="http", allowed_retailer_hosts=["*"])
+    res = fetch_permitted_retailer_product(
+        "https://trailthread.example/products/alpine-merino-crew-tee", settings=settings
+    )
+    assert res.brand == "TrailThread"
+    assert res.details["price_text"] == "$54.00"
+    assert res.details["material"] == "100% Merino Wool"
+    assert res.stock_by_size == {"S": True, "M": False}
+    assert res.chart_status == "ready"
+    assert len(res.details["gallery_urls"]) == 2
+    assert res.image_bytes_b64 is not None

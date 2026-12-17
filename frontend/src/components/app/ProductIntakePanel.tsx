@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { Bookmark, Copy, ExternalLink, FileCode2, Sparkles, Upload } from "lucide-react";
 import { FindSizeIcon } from "../icons/FitCheckIcons";
 import {
@@ -155,19 +155,31 @@ export function ProductIntakePanel({
   const [pastedPageSource, setPastedPageSource] = useState("");
   const [bookmarkCopyNote, setBookmarkCopyNote] = useState<string | null>(null);
   const [importingPage, setImportingPage] = useState(false);
+  const browserImportInputRef = useRef<HTMLTextAreaElement>(null);
+
+  const openAndFocusBrowserImport = () => {
+    setShowBrowserImport(true);
+    setTimeout(() => {
+      const el = browserImportInputRef.current;
+      if (!el) return;
+      if (typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+      el.focus();
+    }, 30);
+  };
 
   const [editingChart, setEditingChart] = useState(false);
   const [editCategory, setEditCategory] = useState<ProductCategory>("tshirt");
   const [scanning, setScanning] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [selectedGalleryUrl, setSelectedGalleryUrl] = useState<string | null>(null);
-  const [imgErrorUrl, setImgErrorUrl] = useState<string | null>(null);
+  const [failedImgUrls, setFailedImgUrls] = useState<Record<string, true>>({});
   const [dismissedNoteKey, setDismissedNoteKey] = useState<string | null>(null);
 
   useEffect(() => {
     setSelectedGalleryUrl(null);
-    setImgErrorUrl(null);
-    setDismissedNoteKey(null);
+    setFailedImgUrls({});
   }, [product?.product_id, product?.image_url]);
   const [scanWarnings, setScanWarnings] = useState<string[]>([]);
   const [chartKind, setChartKind] = useState<ChartKind>("garment");
@@ -552,6 +564,7 @@ export function ProductIntakePanel({
               Reader output:
             </label>
             <textarea
+              ref={browserImportInputRef}
               id="browser-html-input"
               rows={3}
               value={pastedPageSource}
@@ -654,9 +667,16 @@ export function ProductIntakePanel({
             const gallery = [
               ...(product.image_url ? [product.image_url] : []),
               ...(product.details?.gallery_urls ?? []).filter((g) => g !== product.image_url),
-            ].slice(0, 4);
-            const activeSrc = selectedGalleryUrl ?? product.image_url ?? gallery[0] ?? null;
-            const showPhoto = Boolean(activeSrc && imgErrorUrl !== activeSrc);
+            ]
+              .filter((urlItem) => !failedImgUrls[urlItem])
+              .slice(0, 6);
+            const activeSrc =
+              selectedGalleryUrl && !failedImgUrls[selectedGalleryUrl]
+                ? selectedGalleryUrl
+                : ((product.image_url && !failedImgUrls[product.image_url]
+                    ? product.image_url
+                    : gallery[0]) ?? null);
+            const showPhoto = Boolean(activeSrc);
             const sourceUrl = product.details?.source_url;
             const hasExternalLink = Boolean(
               sourceUrl && sourceUrl.startsWith("http") && !sourceUrl.includes("sample.fitcheck")
@@ -672,7 +692,7 @@ export function ProductIntakePanel({
                       src={activeSrc!}
                       alt={product.title}
                       referrerPolicy="no-referrer"
-                      onError={() => setImgErrorUrl(activeSrc)}
+                      onError={() => setFailedImgUrls((prev) => ({ ...prev, [activeSrc!]: true }))}
                       width={120}
                       height={160}
                       className="h-[144px] w-[108px] shrink-0 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] object-cover shadow-xs sm:h-[168px] sm:w-[126px]"
@@ -694,11 +714,10 @@ export function ProductIntakePanel({
                           key={thumb}
                           type="button"
                           onClick={() => {
-                            setImgErrorUrl(null);
                             setSelectedGalleryUrl(thumb);
                           }}
                           aria-label={`View item photo ${idx + 1}`}
-                          className={`h-10 w-8 cursor-pointer overflow-hidden rounded-[6px] border ${
+                          className={`h-10 w-8 shrink-0 cursor-pointer overflow-hidden rounded-[6px] border ${
                             activeSrc === thumb
                               ? "border-[var(--forest)] ring-2 ring-[var(--forest)]/30"
                               : "border-[var(--line)] opacity-75 hover:opacity-100"
@@ -708,6 +727,7 @@ export function ProductIntakePanel({
                             src={thumb}
                             alt=""
                             referrerPolicy="no-referrer"
+                            onError={() => setFailedImgUrls((prev) => ({ ...prev, [thumb]: true }))}
                             className="h-full w-full object-cover"
                           />
                         </button>
@@ -827,7 +847,7 @@ export function ProductIntakePanel({
                         <div className="flex shrink-0 items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => setShowBrowserImport(true)}
+                            onClick={openAndFocusBrowserImport}
                             className="inline-flex min-h-[44px] cursor-pointer items-center px-1.5 font-semibold text-[var(--forest)] underline underline-offset-4"
                           >
                             Paste page info

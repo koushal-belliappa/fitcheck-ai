@@ -347,6 +347,16 @@ describe("AppHomePage end-to-end flows", () => {
       )
     ).toBe("/brand/sample-tee-b.svg");
 
+    // Broken image falls back cleanly to remaining valid gallery photo without losing preview
+    fireEvent.error(screen.getByAltText("Garment-Washed Linen Overshirt"));
+    await waitFor(() => {
+      expect(
+        (screen.getByAltText("Garment-Washed Linen Overshirt") as HTMLImageElement).getAttribute(
+          "src"
+        )
+      ).toBe("/brand/sample-tee-a.svg");
+    });
+
     // All 5 custom navigation symbols / links present
     expect(screen.getAllByRole("link", { name: "Workspace" }).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByRole("link", { name: "Personal tools" }).length).toBeGreaterThanOrEqual(
@@ -450,6 +460,9 @@ describe("AppHomePage end-to-end flows", () => {
     expect(screen.queryByTestId("browser-import-drawer")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Dismiss store sync note" }));
-    expect(screen.queryByTestId("product-fetch-note")).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByTestId("product-fetch-note")).not.toBeInTheDocument();
+    });
+    resolveSpy.mockRestore();
   });
 });

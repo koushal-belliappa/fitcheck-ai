@@ -80,7 +80,7 @@ function startStaticServer() {
       rawUrl.startsWith("/assets/") || rawUrl.startsWith("/fonts/")
         ? "public, max-age=31536000, immutable"
         : rawUrl.startsWith("/brand/") || rawUrl === "/theme-init.js"
-          ? "public, max-age=3600"
+          ? "public, max-age=86400"
           : "no-cache";
     const headers = {
       "Content-Type": MIME_TYPES[ext] || "application/octet-stream",

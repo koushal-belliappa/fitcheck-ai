@@ -74,8 +74,8 @@ export function FrontHeader() {
     <header
       className={`sticky top-0 z-40 border-b transition-[padding,background-color] duration-200 ${
         compact
-          ? "border-[var(--line)] bg-[var(--paper)]/95 py-1.5 backdrop-blur-md"
-          : "border-[var(--line)]/70 bg-[var(--paper)]/90 py-2.5 backdrop-blur-sm"
+          ? "border-[var(--line)] bg-[var(--paper)]/96 py-1.5"
+          : "border-[var(--line)]/70 bg-[var(--paper)]/94 py-2.5"
       }`}
     >
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">

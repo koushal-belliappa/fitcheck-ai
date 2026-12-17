@@ -293,7 +293,7 @@ export default function FrontPage() {
         </section>
 
         {/* Mobile thumb-reach sticky bottom CTA inside main (never hides desktop hero CTA) */}
-        <div className="pb-safe sticky bottom-0 z-30 border-t border-[var(--line)] bg-[var(--paper)]/95 px-3 pt-3 backdrop-blur-md md:hidden">
+        <div className="pb-safe sticky bottom-0 z-30 border-t border-[var(--line)] bg-[var(--paper)]/96 px-3 pt-3 md:hidden">
           <Link
             to="/app"
             className="liquid-btn liquid-btn-primary flex h-[52px] w-full items-center justify-center gap-2 rounded-[14px] px-5 text-[15px] font-semibold shadow-sm"
