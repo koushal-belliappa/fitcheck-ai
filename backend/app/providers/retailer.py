@@ -1060,8 +1060,8 @@ def extract_product_from_html(
                 "retailer_name": host_label,
                 "fetch_note": (
                     f"{host_label} asked for interactive verification on automated requests. "
-                    "Open the store page and use Read from Browser, paste Page HTML, "
-                    "or upload a screenshot below."
+                    "Upload the item photo or chart screenshot below, or use the open-tab "
+                    "importer to extract details directly."
                 ),
             },
             observed_at=now,
@@ -1287,6 +1287,174 @@ def extract_product_from_html(
     )
 
 
+def _extract_from_plain_pasted_text(
+    raw_text: str,
+    *,
+    current_url: str,
+    canonical_key: str,
+    host_label: str,
+    fallback_title: str,
+    variant: str | None = None,
+) -> RetailerImportResult:
+    """Extract title, brand, pricing, material, sizes, and size rows from copied page text."""
+    now = datetime.now(UTC)
+    lines = [sanitize_text(ln, max_len=240) for ln in raw_text.splitlines()]
+    lines = [ln for ln in lines if ln]
+    joined = " ".join(lines)[:8000]
+
+    parsed_title = fallback_title
+    for ln in lines[:12]:
+        if re.match(r"^https?://", ln, re.I):
+            continue
+        if re.match(r"^[₹$€£]\s?[\d,]+(?:\.\d{1,2})?$", ln):
+            continue
+        if re.match(r"^\d(?:\.\d)?\s*(?:out of\s*5|/\s*5)", ln, re.I):
+            continue
+        if len(ln) >= 4:
+            parsed_title = _clean_title_suffixes(ln[:180]) or ln[:180]
+            break
+
+    parsed_brand = host_label
+    m_brand = re.search(
+        r"(?:Visit the\s+([A-Za-z0-9 &'.-]{2,48}?)\s+Store|"
+        r"Brand\s*[:\-]\s*([A-Za-z0-9 &'.-]{2,48}))",
+        joined,
+        re.I,
+    )
+    if m_brand:
+        cand_brand = (m_brand.group(1) or m_brand.group(2) or "").strip()
+        if cand_brand:
+            parsed_brand = _clean_retailer_brand(cand_brand, host_label)
+
+    price_text: str | None = None
+    m_price = re.search(r"([₹$€£]\s?[\d,]{1,9}(?:\.\d{1,2})?)", joined)
+    if m_price:
+        price_text = re.sub(r"\s+", "", m_price.group(1))[:48]
+
+    rating_text: str | None = None
+    m_rate = re.search(
+        r"(\d(?:\.\d)?)\s*(?:out of\s*5|/\s*5)"
+        r"(?:\s*(?:stars?)?\s*\(?([\d,]+)\s*(?:ratings?|reviews?)?\)?)?",
+        joined,
+        re.I,
+    )
+    if m_rate:
+        cnt = m_rate.group(2)
+        rating_text = (
+            f"{m_rate.group(1)} / 5 ({cnt} reviews)" if cnt else f"{m_rate.group(1)} / 5"
+        )[:64]
+
+    material = _extract_material_from_text(joined)
+    desc_lines = [
+        ln
+        for ln in lines[1:8]
+        if not re.match(r"^https?://", ln, re.I)
+        and ln != parsed_title
+        and not re.match(r"^(?:XS|S|M|L|XL|XXL|2XL|3XL)$", ln, re.I)
+    ]
+    description = sanitize_text(" ".join(desc_lines), max_len=360) or None
+
+    gallery_urls: list[str] = []
+    for raw_img_url in re.findall(
+        r"https://[^\s\"'<>]+\.(?:jpg|jpeg|png|webp|avif)(?:\?[^\s\"'<>]+)?",
+        raw_text,
+        re.I,
+    ):
+        safe = _safe_https_image_url(raw_img_url, current_url)
+        if safe and safe not in gallery_urls and len(gallery_urls) < 4:
+            gallery_urls.append(safe)
+
+    stock_by_size: dict[str, bool] = {}
+    for tok in re.findall(r"\b(?:XXS|XS|S|M|L|XL|XXL|2XL|3XL)\b", joined):
+        stock_by_size[tok] = True
+
+    table_candidates: list[list[str]] = []
+    for ln in lines:
+        if any(sep in ln for sep in ("\t", "|", ":")):
+            cells = [c.strip() for c in re.split(r"[\t|:]+", ln) if c.strip()]
+        else:
+            cells = [c.strip() for c in re.split(r"\s{2,}", ln) if c.strip()]
+            if len(cells) < 2:
+                m_row = re.match(
+                    r"^(XXS|XS|S|M|L|XL|XXL|2XL|3XL|US\s*\d+|EU\s*\d+|UK\s*\d+)\s+(\d+(?:\.\d+)?(?:\s*[-–to]+\s*\d+(?:\.\d+)?)?)(?:\s+(\d+(?:\.\d+)?))?$",
+                    ln,
+                    re.I,
+                )
+                if m_row:
+                    cells = [c for c in m_row.groups() if c]
+        if len(cells) >= 2:
+            table_candidates.append(cells[:8])
+
+    parsed_category = detect_category_from_text(f"{parsed_title} {description or ''}", current_url)
+    parsed_chart_dict: dict[str, object] | None = None
+    chart_status = "needs_chart"
+    chart_prov = "awaiting_chart_input"
+    if len(table_candidates) >= 2:
+        has_header = any(
+            kw in " ".join(table_candidates[0]).lower()
+            for kw in ("chest", "bust", "waist", "hip", "inseam", "foot", "size")
+        )
+        rows_for_html = (
+            table_candidates
+            if has_header
+            else [
+                [
+                    "Size",
+                    "Chest (cm)"
+                    if parsed_category in {"tshirt", "top", "shirt", "outerwear"}
+                    else "Measurement",
+                ]
+            ]
+            + table_candidates
+        )
+        row_html_parts: list[str] = []
+        for idx, row in enumerate(rows_for_html[:20]):
+            cell_tag = "th" if idx == 0 else "td"
+            cells_html = "".join(f"<{cell_tag}>{html_module.escape(c)}</{cell_tag}>" for c in row)
+            row_html_parts.append(f"<tr>{cells_html}</tr>")
+        synth_html = f"<table>{''.join(row_html_parts)}</table>"
+        parsed_tbl = extract_chart_from_html(synth_html, category_hint=parsed_category)
+        if parsed_tbl is not None:
+            parsed_chart_dict = {
+                "chart_kind": parsed_tbl.chart_kind,
+                "unit": parsed_tbl.unit,
+                "measurement_basis": parsed_tbl.measurement_basis,
+                "source": "retailer_html_table",
+                "rows": parsed_tbl.rows,
+                "review_notes": [],
+            }
+            chart_status = "needs_confirmation" if parsed_tbl.needs_confirmation else "ready"
+            chart_prov = "browser_pasted_text_table"
+
+    return RetailerImportResult(
+        canonical_key=canonical_key,
+        url=current_url,
+        title=parsed_title,
+        brand=parsed_brand,
+        variant=(variant or "").strip()[:120] or "Standard",
+        category=parsed_category,
+        image_url=gallery_urls[0] if gallery_urls else None,
+        chart_status=chart_status,
+        source_kind="retailer_import",
+        tryon_supported=parsed_category in TRYON_ELIGIBLE_CATEGORIES,
+        is_sample=False,
+        chart=parsed_chart_dict,
+        stock_by_size=stock_by_size,
+        provenance={"title": "browser_pasted_text", "chart": chart_prov},
+        details={
+            "source_url": current_url,
+            "retailer_name": host_label,
+            "price_text": price_text,
+            "description": description,
+            "material": material,
+            "rating_text": rating_text,
+            "gallery_urls": gallery_urls,
+            "fetch_note": None,
+        },
+        observed_at=now,
+    )
+
+
 def import_product_from_page_snapshot(
     url: str,
     *,
@@ -1305,17 +1473,35 @@ def import_product_from_page_snapshot(
 
     base: RetailerImportResult | None = None
     if html and html.strip():
-        base = extract_product_from_html(
-            html[:MAX_HTML_PARSE_CHARS],
-            current_url=clean_url,
-            canonical_key=canonical_key,
-            host_label=host_label,
-            fallback_title=fallback_title,
-            variant=variant,
-            settings=settings,
-            provenance_source="browser_html_upload",
-            download_image=False,
+        stripped_html = html[:MAX_HTML_PARSE_CHARS].strip()
+        looks_like_html = bool(
+            re.search(
+                r"<(?:html|head|body|meta|title|div|span|table|tr|img|script|p|h1)\b",
+                stripped_html,
+                re.I,
+            )
         )
+        if looks_like_html:
+            base = extract_product_from_html(
+                stripped_html,
+                current_url=clean_url,
+                canonical_key=canonical_key,
+                host_label=host_label,
+                fallback_title=fallback_title,
+                variant=variant,
+                settings=settings,
+                provenance_source="browser_html_upload",
+                download_image=False,
+            )
+        else:
+            base = _extract_from_plain_pasted_text(
+                stripped_html,
+                current_url=clean_url,
+                canonical_key=canonical_key,
+                host_label=host_label,
+                fallback_title=fallback_title,
+                variant=variant,
+            )
 
     ext = extracted or {}
     raw_title = sanitize_text(str(ext.get("title") or ""), max_len=180)
@@ -1509,16 +1695,9 @@ def fetch_permitted_retailer_product(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
             "(KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
         ),
-        "Accept": (
-            "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"
-        ),
-        "Accept-Language": "en-IN,en-GB;q=0.9,en-US;q=0.8,en;q=0.7",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-IN,en-US;q=0.9,en;q=0.8",
         "Accept-Encoding": "gzip, deflate",
-        "Upgrade-Insecure-Requests": "1",
-        "Sec-Fetch-Dest": "document",
-        "Sec-Fetch-Mode": "navigate",
-        "Sec-Fetch-Site": "none",
-        "Sec-Fetch-User": "?1",
     }
     try:
         with httpx.Client(
@@ -1553,16 +1732,15 @@ def fetch_permitted_retailer_product(
         final_host = (urlparse(current).hostname or host).lower()
         final_label = _friendly_retailer_name(final_host)
         fetch_error_note = (
-            f"{final_label} blocked automated server reading (HTTP {exc.response.status_code}). "
-            "Open the store link and use Read from Browser, paste the page HTML, "
-            "or upload a screenshot below."
+            f"{final_label} did not allow direct cloud sync (HTTP {exc.response.status_code}). "
+            "Upload the item photo or chart screenshot below, or use Import from open tab."
         )
     except Exception:
         final_host = (urlparse(current).hostname or host).lower()
         final_label = _friendly_retailer_name(final_host)
         fetch_error_note = (
-            f"Could not load the full page from {final_label}. "
-            "Use Read from Browser, paste page HTML, or upload the item photo and chart below."
+            f"Could not sync full page details from {final_label}. "
+            "Upload the item photo or chart screenshot below, or use Import from open tab."
         )
 
     final_parsed = urlparse(current)

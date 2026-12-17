@@ -2253,6 +2253,14 @@ async def upload_product_image(
     product.garment_data_b64 = base64.b64encode(clean_bytes).decode("ascii")
     product.image_url = f"/api/v1/products/{product.id}/image"
     product.tryon_supported = product.category in TRYON_ELIGIBLE_CATEGORIES
+    if product.chart_status == "ready" and product.provenance_json:
+        try:
+            prov_obj = json.loads(product.provenance_json)
+            if isinstance(prov_obj, dict) and isinstance(prov_obj.get("details"), dict):
+                prov_obj["details"]["fetch_note"] = None
+                product.provenance_json = json.dumps(prov_obj)
+        except Exception:
+            pass
     db.commit()
     db.refresh(product)
     return _product_to_summary(product)
@@ -2330,6 +2338,14 @@ def confirm_product_chart(
     product.source_kind = "screenshot_ocr" if body.source == "screenshot_ocr" else "manual"
     product.chart_version += 1
     product.chart_json = json.dumps(chart_payload)
+    if product.provenance_json:
+        try:
+            prov_obj = json.loads(product.provenance_json)
+            if isinstance(prov_obj, dict) and isinstance(prov_obj.get("details"), dict):
+                prov_obj["details"]["fetch_note"] = None
+                product.provenance_json = json.dumps(prov_obj)
+        except Exception:
+            pass
     product.observed_at = _utcnow()
     db.commit()
     db.refresh(product)

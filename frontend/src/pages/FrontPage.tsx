@@ -96,7 +96,7 @@ export default function FrontPage() {
         <section
           id="how-it-works"
           aria-labelledby="how-heading"
-          className="border-b border-[var(--line)] py-14 sm:py-16"
+          className="defer-section border-b border-[var(--line)] py-14 sm:py-16"
         >
           <div className="mx-auto max-w-6xl px-4 sm:px-6">
             <div className="max-w-2xl">
@@ -142,7 +142,7 @@ export default function FrontPage() {
         <section
           id="features"
           aria-labelledby="features-heading"
-          className="border-b border-[var(--line)] bg-[var(--surface-alt)] py-14 sm:py-16"
+          className="defer-section border-b border-[var(--line)] bg-[var(--surface-alt)] py-14 sm:py-16"
         >
           <div className="mx-auto max-w-6xl px-4 sm:px-6">
             <div className="max-w-2xl">
@@ -183,7 +183,7 @@ export default function FrontPage() {
         <section
           id="try-on"
           aria-labelledby="tryon-heading"
-          className="border-b border-[var(--line)] py-14 sm:py-16"
+          className="defer-section border-b border-[var(--line)] py-14 sm:py-16"
         >
           <div className="mx-auto max-w-6xl px-4 sm:px-6">
             <div className="mb-8 max-w-2xl">
@@ -210,7 +210,7 @@ export default function FrontPage() {
         <section
           id="privacy"
           aria-labelledby="privacy-heading"
-          className="border-b border-[var(--line)] bg-[var(--surface)] py-14 sm:py-16"
+          className="defer-section border-b border-[var(--line)] bg-[var(--surface)] py-14 sm:py-16"
         >
           <div className="mx-auto max-w-6xl px-4 sm:px-6">
             <div className="rounded-[18px] border border-[var(--line)] bg-[var(--paper)] p-6 sm:p-8">
@@ -255,7 +255,7 @@ export default function FrontPage() {
         <section
           id="faq"
           aria-labelledby="faq-heading"
-          className="border-b border-[var(--line)] py-14 sm:py-16"
+          className="defer-section border-b border-[var(--line)] py-14 sm:py-16"
         >
           <div className="mx-auto max-w-4xl px-4 sm:px-6">
             <h2
@@ -271,7 +271,10 @@ export default function FrontPage() {
         </section>
 
         {/* 9. Final Call to Action */}
-        <section aria-labelledby="cta-heading" className="bg-[var(--surface-alt)] py-14 sm:py-16">
+        <section
+          aria-labelledby="cta-heading"
+          className="defer-section bg-[var(--surface-alt)] py-14 sm:py-16"
+        >
           <div className="mx-auto max-w-4xl px-4 text-center sm:px-6">
             <h2
               id="cta-heading"
@@ -301,7 +304,7 @@ export default function FrontPage() {
         </div>
       </main>
 
-      <footer className="border-t border-[var(--line)] bg-[var(--surface)] py-10">
+      <footer className="defer-section border-t border-[var(--line)] bg-[var(--surface)] py-10">
         <div className="mx-auto flex max-w-6xl flex-col justify-between gap-6 px-4 sm:flex-row sm:items-center sm:px-6">
           <div>
             <Logo variant="lockup" size={28} />

@@ -168,7 +168,7 @@ export function LoginForm({
         </div>
       )}
 
-      <form onSubmit={handleFormSubmit} noValidate method="post" className="mt-5 space-y-3.5">
+      <form onSubmit={handleFormSubmit} noValidate className="mt-5 space-y-3.5">
         {loginStep === "identifier" ? (
           <>
             <div className={staggerClass} style={staggerStyle?.(1)}>

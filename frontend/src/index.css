@@ -803,3 +803,9 @@ label,
     display: none;
   }
 }
+
+/* Skip off-screen style & layout until scrolled near, keeping initial mobile TBT low */
+.defer-section {
+  content-visibility: auto;
+  contain-intrinsic-size: 1px 460px;
+}

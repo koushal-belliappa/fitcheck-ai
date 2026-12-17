@@ -361,7 +361,7 @@ export function MeasurementsPanel({
                   onClick={() => onPreferenceChange(opt.id)}
                   className={`relative z-10 flex min-h-[48px] cursor-pointer flex-col items-center justify-center rounded-[12px] px-2 py-1.5 text-center transition-colors ${
                     active
-                      ? "text-[var(--capsule-active-ink)]"
+                      ? "bg-[var(--capsule-active-bg)] text-[var(--capsule-active-ink)]"
                       : "text-[var(--ink)] hover:opacity-80"
                   }`}
                 >
@@ -369,11 +369,11 @@ export function MeasurementsPanel({
                     <motion.span
                       layoutId={reducedMotion ? undefined : "fit-pref-pill"}
                       transition={{ type: "spring", stiffness: 360, damping: 32 }}
-                      className="absolute inset-0 -z-10 rounded-[12px] bg-[var(--capsule-active-bg)] shadow-sm"
+                      className="pointer-events-none absolute inset-0 z-0 rounded-[12px] bg-[var(--capsule-active-bg)] shadow-sm"
                     />
                   )}
-                  <span className="text-[14px] font-bold">{opt.label}</span>
-                  <span className="text-[11px] opacity-85">{opt.hint}</span>
+                  <span className="relative z-10 text-[14px] font-bold">{opt.label}</span>
+                  <span className="relative z-10 text-[11px] opacity-90">{opt.hint}</span>
                 </button>
               );
             })}

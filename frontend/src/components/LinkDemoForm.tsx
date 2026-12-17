@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
+import { extractHttpUrl } from "../lib/browserImport";
 import { saveWorkspaceSnapshot } from "../lib/workspaceStorage";
 import { FindSizeIcon } from "./icons/FitCheckIcons";
 
@@ -8,7 +9,7 @@ export const SAMPLE_PRODUCT_URL = "https://sample.fitcheck.example/items/sample-
 export function validateProductUrl(
   rawValue: string
 ): { ok: true; url: string } | { ok: false; message: string } {
-  const trimmed = rawValue.trim();
+  const trimmed = extractHttpUrl(rawValue);
   if (!trimmed) {
     return { ok: false, message: "Paste a product link first, or try the two sample tees below." };
   }

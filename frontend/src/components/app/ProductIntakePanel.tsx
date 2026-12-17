@@ -4,6 +4,7 @@ import { FindSizeIcon } from "../icons/FitCheckIcons";
 import {
   buildBookmarkletUrl,
   buildNetscapeBookmarkFileHtml,
+  extractHttpUrl,
   parsePastedImportInput,
 } from "../../lib/browserImport";
 import {
@@ -161,14 +162,13 @@ export function ProductIntakePanel({
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [selectedGalleryUrl, setSelectedGalleryUrl] = useState<string | null>(null);
   const [imgErrorUrl, setImgErrorUrl] = useState<string | null>(null);
+  const [dismissedNoteKey, setDismissedNoteKey] = useState<string | null>(null);
 
   useEffect(() => {
     setSelectedGalleryUrl(null);
     setImgErrorUrl(null);
-    if (product?.details?.fetch_note) {
-      setShowBrowserImport(true);
-    }
-  }, [product?.product_id, product?.image_url, product?.details?.fetch_note]);
+    setDismissedNoteKey(null);
+  }, [product?.product_id, product?.image_url]);
   const [scanWarnings, setScanWarnings] = useState<string[]>([]);
   const [chartKind, setChartKind] = useState<ChartKind>("garment");
   const [chartUnit, setChartUnit] = useState<UnitSystem>("cm");
@@ -196,21 +196,23 @@ export function ProductIntakePanel({
 
   const handleResolveUrl = async (event: FormEvent) => {
     event.preventDefault();
-    if (!urlValue.trim()) {
+    const cleanUrl = extractHttpUrl(urlValue);
+    if (!cleanUrl) {
       onError("Paste a shopping product URL or open one of the two SAMPLE tees.");
       return;
+    }
+    if (cleanUrl !== urlValue) {
+      onUrlChange(cleanUrl);
     }
     setResolving(true);
     onError(null);
     setScanWarnings([]);
     try {
-      const resolved = await v1Api.resolveProduct(urlValue.trim());
+      const resolved = await v1Api.resolveProduct(cleanUrl);
       onProductReady(resolved);
       syncEditorForProduct(resolved);
       setEditingChart(resolved.chart_status !== "ready");
-      if (!resolved.details?.fetch_note) {
-        setShowBrowserImport(false);
-      }
+      setShowBrowserImport(false);
     } catch (err) {
       onError(err instanceof Error ? err.message : "Could not resolve product URL.");
     } finally {
@@ -435,7 +437,10 @@ export function ProductIntakePanel({
         </label>
         <input
           id="workspace-url-input"
-          type="url"
+          type="text"
+          inputMode="url"
+          autoCapitalize="none"
+          autoCorrect="off"
           value={urlValue}
           onChange={(e) => onUrlChange(e.target.value)}
           placeholder="Paste a shopping URL (e.g. https://shop.example.org/products/heavy-crew-tee)"
@@ -480,11 +485,11 @@ export function ProductIntakePanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="text-[14px] font-bold text-[var(--ink)]">
-                Read blocked store pages directly from your browser
+                Import directly from your browser tab
               </p>
               <p className="text-[12.5px] text-[var(--muted)]">
-                Stores like Amazon or Flipkart often block cloud servers. Open the item in your own
-                browser and send the page here cleanly (no passwords or cookies shared):
+                Open the item in your own browser and paste copied product text, page HTML, a saved
+                .html file, or send it via the reader bookmark (no passwords or cookies shared):
               </p>
             </div>
             {activeStoreUrl && (
@@ -543,14 +548,15 @@ export function ProductIntakePanel({
               htmlFor="browser-html-input"
               className="block text-[12.5px] font-semibold text-[var(--muted)]"
             >
-              Or paste Page Source (Ctrl+U → Ctrl+A → Copy) or FitCheck Reader output:
+              Or paste Page Source, copied product details (title/price/size table), or FitCheck
+              Reader output:
             </label>
             <textarea
               id="browser-html-input"
               rows={3}
               value={pastedPageSource}
               onChange={(e) => setPastedPageSource(e.target.value)}
-              placeholder="Paste copied HTML or FITCHECK_IMPORT:{...} here"
+              placeholder="Paste copied product text, page HTML, or FITCHECK_IMPORT:{...} here"
               className="mt-1.5 w-full rounded-[12px] border border-[var(--field-border)] bg-[var(--surface)] p-3 text-[13px] text-[var(--ink)]"
             />
             <div className="mt-2 flex flex-wrap justify-end gap-2">
@@ -809,14 +815,38 @@ export function ProductIntakePanel({
                     {product.required_measurements.map((d) => d.replace("_", " ")).join(", ")}
                   </p>
 
-                  {product.details?.fetch_note && (
-                    <p
-                      role="status"
-                      className="mt-2.5 rounded-[10px] bg-[var(--warn-bg)] px-3 py-2 text-[12.5px] font-medium text-[var(--warn-text)]"
-                    >
-                      {product.details.fetch_note}
-                    </p>
-                  )}
+                  {product.details?.fetch_note &&
+                    product.chart_status !== "ready" &&
+                    dismissedNoteKey !== `${product.product_id}:${product.details.fetch_note}` && (
+                      <div
+                        role="status"
+                        data-testid="product-fetch-note"
+                        className="mt-2.5 flex flex-wrap items-start justify-between gap-2 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-[12.5px] text-[var(--muted)]"
+                      >
+                        <p className="min-w-0 flex-1">{product.details.fetch_note}</p>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setShowBrowserImport(true)}
+                            className="inline-flex min-h-[44px] cursor-pointer items-center px-1.5 font-semibold text-[var(--forest)] underline underline-offset-4"
+                          >
+                            Paste page info
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDismissedNoteKey(
+                                `${product.product_id}:${product.details?.fetch_note ?? ""}`
+                              )
+                            }
+                            aria-label="Dismiss store sync note"
+                            className="inline-flex min-h-[44px] cursor-pointer items-center px-1.5 font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     {!product.is_sample && product.tryon_supported && (

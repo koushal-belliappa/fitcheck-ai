@@ -1,5 +1,12 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+async function gotoAuthPage(page: Page, path: string) {
+  await page.goto(path);
+  await page.waitForFunction(() =>
+    Boolean((window as Window & { __FITCHECK_HYDRATED__?: boolean }).__FITCHECK_HYDRATED__)
+  );
+}
 
 test.describe("Liquid Morphing 3D Authentication Interface", () => {
   test("passes axe WCAG 2.2 AA across mobile and desktop viewports and persists theme", async ({
@@ -7,7 +14,7 @@ test.describe("Liquid Morphing 3D Authentication Interface", () => {
   }) => {
     for (const width of [360, 1280]) {
       await page.setViewportSize({ width, height: 860 });
-      await page.goto("/signin");
+      await gotoAuthPage(page, "/signin");
 
       await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
       await expect(page.getByLabel("Phone number", { exact: true })).toBeVisible();
@@ -101,7 +108,7 @@ test.describe("Liquid Morphing 3D Authentication Interface", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 860 });
-    await page.goto("/signin");
+    await gotoAuthPage(page, "/signin");
 
     const phoneDigits = String(Date.now()).slice(-7);
     const formattedPhone = `+1 555 ${phoneDigits.slice(0, 3)} ${phoneDigits.slice(3)}`;
@@ -131,7 +138,7 @@ test.describe("Liquid Morphing 3D Authentication Interface", () => {
 
     // Sign out -> Saved login chip allows quick fill -> Step 2 sign in
     await page.getByRole("button", { name: "Sign out" }).click();
-    await page.goto("/signin");
+    await gotoAuthPage(page, "/signin");
     await expect(page.getByRole("button", { name: "Use saved login" })).toBeVisible();
     await page.getByRole("button", { name: "Use saved login" }).click();
     await page.getByLabel("Password", { exact: true }).fill("ValidPass99!");
@@ -140,7 +147,7 @@ test.describe("Liquid Morphing 3D Authentication Interface", () => {
 
     // Guest continuation
     await page.getByRole("button", { name: "Sign out" }).click();
-    await page.goto("/signin");
+    await gotoAuthPage(page, "/signin");
     await page.getByRole("button", { name: "Continue as guest" }).click();
     await expect(page).toHaveURL(/\/app$/);
   });
@@ -169,7 +176,7 @@ test.describe("Liquid Morphing 3D Authentication Interface", () => {
   }) => {
     for (const width of [360, 1280]) {
       await page.setViewportSize({ width, height: 860 });
-      await page.goto("/login?next=%2Fapp%3Fsample%3Dsample-tee-b");
+      await gotoAuthPage(page, "/login?next=%2Fapp%3Fsample%3Dsample-tee-b");
 
       const digits = String(Date.now()).slice(-7);
       const partialPhone = `+1 555 ${digits.slice(0, 3)}`;
@@ -235,7 +242,7 @@ test.describe("Liquid Morphing 3D Authentication Interface", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 860 });
-    await page.goto("/signin");
+    await gotoAuthPage(page, "/signin");
 
     // Continue with Google -> explicit demo sandbox -> complete Username & DOB
     await page.getByRole("button", { name: "Continue with Google" }).click();
@@ -278,7 +285,7 @@ test.describe("Liquid Morphing 3D Authentication Interface", () => {
     await page.getByRole("button", { name: "Sign out" }).click();
     const phoneDigits = String(Date.now()).slice(-7);
     const formattedPhone = `+1 555 ${phoneDigits.slice(0, 3)} ${phoneDigits.slice(3)}`;
-    await page.goto("/signin");
+    await gotoAuthPage(page, "/signin");
     await page.getByRole("button", { name: "Create account" }).click();
     await page.locator("#auth-phone-register").fill(formattedPhone);
     await page.locator("#auth-username-register").fill(`otp_${phoneDigits}`);
@@ -289,7 +296,7 @@ test.describe("Liquid Morphing 3D Authentication Interface", () => {
     await expect(page).toHaveURL(/\/app$/);
 
     await page.getByRole("button", { name: "Sign out" }).click();
-    await page.goto("/signin");
+    await gotoAuthPage(page, "/signin");
     await page.getByLabel("Phone number", { exact: true }).fill(formattedPhone);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.getByRole("button", { name: "Forgot password?" }).click();

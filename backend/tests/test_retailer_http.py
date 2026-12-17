@@ -5,6 +5,7 @@ from app.core.errors import AppError
 from app.providers.extractors import extract_chart_from_html
 from app.providers.retailer import (
     fetch_permitted_retailer_product,
+    import_product_from_page_snapshot,
     sanitize_text,
     validate_public_url,
 )
@@ -289,3 +290,33 @@ def test_large_amazon_style_html_past_400kb_and_captcha_fallback(
     assert blocked.brand == "Amazon"
     assert "06P9VZiI" in blocked.title
     assert "interactive verification" in str(blocked.details["fetch_note"]).lower()
+
+
+def test_import_page_snapshot_parses_plain_copied_text_and_table() -> None:
+    pasted_text = "\n".join(
+        [
+            "Oversized Cotton Graphic Tee",
+            "Brand: LoomCraft Studio",
+            "₹899",
+            "4.7 out of 5 stars (45 ratings)",
+            "100% Cotton regular fit crew neck tee",
+            "https://cdn.example.com/graphic-tee.jpg",
+            "Size\tChest (in)",
+            "S\t38",
+            "M\t40",
+            "L\t42",
+        ]
+    )
+    settings = Settings(page_fetcher_provider="http", allowed_retailer_hosts=["*"])
+    res = import_product_from_page_snapshot(
+        "https://www.amazon.in/dp/B0CLDBWC24",
+        settings=settings,
+        html=pasted_text,
+    )
+    assert res.title == "Oversized Cotton Graphic Tee"
+    assert res.brand == "LoomCraft Studio"
+    assert res.details["price_text"] == "₹899"
+    assert res.details["material"] == "100% Cotton"
+    assert res.image_url == "https://cdn.example.com/graphic-tee.jpg"
+    assert res.chart_status == "ready"
+    assert res.chart is not None and len(res.chart["rows"]) == 3  # type: ignore[arg-type]

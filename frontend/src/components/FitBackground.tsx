@@ -62,7 +62,6 @@ export function FitBackground({
   const uid = useId().replace(/:/g, "");
   const clipId = `fit-lens-clip-${uid}`;
   const weaveId = `fit-weave-${uid}`;
-  const maskId = `fit-quiet-mask-${uid}`;
   const rimGradId = `fit-rim-grad-${uid}`;
   const glassFillId = `fit-glass-fill-${uid}`;
   const cottonLightId = `fit-cotton-light-${uid}`;
@@ -255,18 +254,6 @@ export function FitBackground({
         xmlns="http://www.w3.org/2000/svg"
       >
         <defs>
-          {/* Quiet vignette keeping left hero headline / URL form & login form area calm */}
-          <linearGradient id={maskId} x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="white" stopOpacity={isLogin ? "0.85" : "0.18"} />
-            <stop offset="44%" stopColor="white" stopOpacity={isLogin ? "0.7" : "0.35"} />
-            <stop offset="68%" stopColor="white" stopOpacity="0.96" />
-            <stop offset="100%" stopColor="white" stopOpacity="1" />
-          </linearGradient>
-
-          <mask id={`${maskId}-alpha`}>
-            <rect width="1000" height="620" fill={`url(#${maskId})`} />
-          </mask>
-
           {/* Subtle cotton knit texture pattern inside the dimensional lens view */}
           <pattern id={weaveId} width="6" height="6" patternUnits="userSpaceOnUse">
             <path
@@ -324,10 +311,7 @@ export function FitBackground({
           </clipPath>
         </defs>
 
-        <g
-          mask={`url(#${maskId}-alpha)`}
-          transform={isLogin ? "translate(-415, 34) scale(0.92)" : undefined}
-        >
+        <g transform={isLogin ? "translate(-415, 34) scale(0.92)" : undefined}>
           {/* 1. Flat 2D sewing pattern on cutting table surface (outside lens) */}
           <g fill="none" stroke="var(--forest)" strokeLinecap="round" strokeLinejoin="round">
             {/* Outer cut seam allowance */}

@@ -80,12 +80,7 @@ export function RegisterForm({
         </div>
       )}
 
-      <form
-        onSubmit={form.handleSubmit(onSubmit, onInvalid)}
-        noValidate
-        method="post"
-        className="mt-4 space-y-3"
-      >
+      <form onSubmit={form.handleSubmit(onSubmit, onInvalid)} noValidate className="mt-4 space-y-3">
         <div className={`grid gap-3 sm:grid-cols-2 ${staggerClass}`} style={staggerStyle?.(1)}>
           <AnimatedInput
             id="auth-phone-register"

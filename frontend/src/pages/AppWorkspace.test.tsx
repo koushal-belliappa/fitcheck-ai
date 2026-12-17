@@ -414,4 +414,42 @@ describe("AppHomePage end-to-end flows", () => {
     await screen.findByText("Heavyweight Graphic Tee");
     expect(screen.getByTestId("imported-product-card")).toHaveTextContent("₹799");
   });
+
+  it("extracts URL from share text, keeps browser importer collapsed on fetch note, and allows dismissing the note", async () => {
+    const resolveSpy = vi.spyOn(v1Api, "resolveProduct").mockResolvedValue({
+      product_id: "prod-sync-note",
+      title: "Amzn 06P9Vzii",
+      brand: "Amazon",
+      variant: "Standard",
+      category: "tshirt",
+      image_url: null,
+      chart_status: "needs_chart",
+      required_measurements: ["chest"],
+      source_kind: "retailer_import",
+      tryon_supported: true,
+      is_sample: false,
+      chart_preview: null,
+      details: {
+        source_url: "https://amzn.in/d/06P9VZiI",
+        retailer_name: "Amazon",
+        fetch_note:
+          "Amazon did not allow direct cloud sync (HTTP 503). Upload the item photo or chart screenshot below, or use Import from open tab.",
+      },
+    });
+
+    renderWorkspace("/app");
+    await screen.findByText(/Sample Tee A — Evergreen Cotton Crew/);
+
+    fireEvent.change(screen.getByLabelText("Shopping product link"), {
+      target: { value: "Check this tee on Amazon! https://amzn.in/d/06P9VZiI)" },
+    });
+    fireEvent.submit(screen.getByLabelText("Shopping product link").closest("form")!);
+
+    await screen.findByTestId("product-fetch-note");
+    expect(resolveSpy).toHaveBeenCalledWith("https://amzn.in/d/06P9VZiI");
+    expect(screen.queryByTestId("browser-import-drawer")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss store sync note" }));
+    expect(screen.queryByTestId("product-fetch-note")).not.toBeInTheDocument();
+  });
 });
