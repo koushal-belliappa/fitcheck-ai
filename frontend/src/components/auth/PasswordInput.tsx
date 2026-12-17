@@ -35,22 +35,22 @@ export function evaluatePasswordStrength(password: string): StrengthInfo {
     return {
       segments: 4,
       label: "Strong — exceeds 8-character rule",
-      barColor: "bg-[#174DA1] dark:bg-[#8DBEFF]",
-      textColor: "text-[#174DA1] dark:text-[#8DBEFF]",
+      barColor: "bg-[#123D32] dark:bg-[#6FD4B8]",
+      textColor: "text-[var(--auth-link)]",
     };
   }
   if (score === 3) {
     return {
       segments: 3,
       label: "Good — meets 8-character rule",
-      barColor: "bg-[#205DB8] dark:bg-[#4388E8]",
-      textColor: "text-[#205DB8] dark:text-[#8DBEFF]",
+      barColor: "bg-[#246957] dark:bg-[#4FB8A3]",
+      textColor: "text-[var(--auth-link)]",
     };
   }
   return {
     segments: 2,
     label: "Fair — meets 8-character minimum",
-    barColor: "bg-[#4388E8]",
+    barColor: "bg-[#C28E1C] dark:bg-[#EABC49]",
     textColor: "text-[var(--auth-muted)]",
   };
 }
@@ -95,7 +95,7 @@ export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
               aria-label={visible ? "Hide password" : "Show password"}
               aria-pressed={visible}
               onClick={toggle}
-              className="inline-flex h-[44px] w-[44px] cursor-pointer items-center justify-center rounded-[10px] text-[var(--auth-muted)] transition-colors duration-150 hover:bg-[#205DB8]/10 hover:text-[#205DB8] dark:hover:bg-white/10 dark:hover:text-[#8DBEFF]"
+              className="inline-flex h-[44px] w-[44px] cursor-pointer items-center justify-center rounded-[10px] text-[var(--auth-muted)] transition-colors duration-150 hover:bg-[#123D32]/10 hover:text-[#123D32] dark:hover:bg-white/10 dark:hover:text-[#6FD4B8]"
             >
               {visible ? (
                 <EyeOff size={18} strokeWidth={1.9} />

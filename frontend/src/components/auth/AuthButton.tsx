@@ -14,7 +14,7 @@ interface RippleItem {
 }
 
 /**
- * Primary royal-blue authentication CTA featuring hover elevation, click ripple,
+ * Primary FitCheck evergreen CTA featuring hover elevation, click ripple,
  * compact spinner during submission, and animated stroke-draw checkmark confirmation.
  */
 export function AuthButton({
@@ -56,13 +56,13 @@ export function AuthButton({
     <button
       disabled={disabled || submitState !== "idle"}
       onClick={handleClick}
-      className={`relative flex h-[52px] w-full cursor-pointer items-center justify-center overflow-hidden rounded-[14px] px-5 text-[15px] font-semibold text-white transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_12px_26px_rgba(32,93,184,0.34)] active:translate-y-0 disabled:cursor-default disabled:opacity-75 disabled:hover:translate-y-0 motion-reduce:hover:translate-y-0 ${className}`}
+      className={`relative flex h-[52px] w-full cursor-pointer items-center justify-center overflow-hidden rounded-[14px] px-5 text-[15px] font-semibold text-white transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_12px_26px_rgba(18,61,50,0.34)] active:translate-y-0 disabled:cursor-default disabled:opacity-75 disabled:hover:translate-y-0 motion-reduce:hover:translate-y-0 ${className}`}
       style={{
         background:
           submitState === "confirmed"
-            ? "linear-gradient(135deg, #123E85 0%, #174DA1 100%)"
-            : "linear-gradient(135deg, #14438F 0%, #1D55AD 58%, #205DB8 100%)",
-        boxShadow: "0 8px 20px rgba(23, 77, 161, 0.28)",
+            ? "linear-gradient(135deg, #0B2720 0%, #123D32 100%)"
+            : "linear-gradient(135deg, #164B3E 0%, #123D32 58%, #0B2720 100%)",
+        boxShadow: "0 8px 20px rgba(18, 61, 50, 0.28)",
       }}
       {...rest}
     >

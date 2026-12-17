@@ -60,7 +60,15 @@ function stopProcessTree(proc) {
 const port = Number(process.env.PW_PORT || (await getFreePort()));
 const tempDbPath = path.join(os.tmpdir(), `fitcheck-e2e-${process.pid}-${Date.now()}.db`);
 const dbUrl = `sqlite:///${tempDbPath.replace(/\\/g, "/")}`;
-const pythonBin = process.env.PYTHON || "python";
+const venvPythonWin = path.join(BACKEND_DIR, ".venv", "Scripts", "python.exe");
+const venvPythonPosix = path.join(BACKEND_DIR, ".venv", "bin", "python");
+const pythonBin =
+  process.env.PYTHON ||
+  (fs.existsSync(venvPythonWin)
+    ? venvPythonWin
+    : fs.existsSync(venvPythonPosix)
+      ? venvPythonPosix
+      : "python");
 
 const backendProc = spawn(
   pythonBin,

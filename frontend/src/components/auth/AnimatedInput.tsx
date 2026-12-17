@@ -9,7 +9,7 @@ export interface AnimatedInputProps extends Omit<InputHTMLAttributes<HTMLInputEl
 }
 
 /**
- * Floating-label input with leading icon, animated royal-blue focus ring,
+ * Floating-label input with leading icon, animated evergreen focus ring,
  * horizontal error shake on invalid states, and crisp WCAG contrast.
  */
 export const AnimatedInput = forwardRef<HTMLInputElement, AnimatedInputProps>(
@@ -31,8 +31,8 @@ export const AnimatedInput = forwardRef<HTMLInputElement, AnimatedInputProps>(
             error
               ? "border-[var(--auth-danger)] ring-2 ring-[#D92D20]/15"
               : focused
-                ? "border-[#205DB8] bg-[var(--auth-form-surface)] ring-2 ring-[#4388E8]/22 dark:border-[#8DBEFF]"
-                : "border-[var(--auth-input-border)] hover:border-[#4388E8]/60"
+                ? "border-[#123D32] bg-[var(--auth-form-surface)] ring-2 ring-[#3D9B7E]/25 dark:border-[#6FD4B8]"
+                : "border-[var(--auth-input-border)] hover:border-[#3D9B7E]/65"
           }`}
         >
           <span
@@ -41,7 +41,7 @@ export const AnimatedInput = forwardRef<HTMLInputElement, AnimatedInputProps>(
               error
                 ? "text-[var(--auth-danger)]"
                 : focused
-                  ? "text-[#205DB8] dark:text-[#8DBEFF]"
+                  ? "text-[var(--auth-link)]"
                   : "text-[var(--auth-muted)]"
             }`}
           >
@@ -71,7 +71,7 @@ export const AnimatedInput = forwardRef<HTMLInputElement, AnimatedInputProps>(
             <label
               htmlFor={inputId}
               data-floated={floated ? "true" : "false"}
-              className="orb-floating-label pointer-events-none absolute top-[16px] left-0 truncate text-[14px] font-medium text-[#4B5565] dark:text-[#B4C2D6]"
+              className="orb-floating-label pointer-events-none absolute top-[16px] left-0 truncate text-[14px] font-medium text-[var(--auth-muted)]"
             >
               {label}
             </label>

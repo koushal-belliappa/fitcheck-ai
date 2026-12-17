@@ -57,20 +57,20 @@ export const OrbitalSphere = forwardRef<HTMLDivElement, OrbitalSphereProps>(func
           style={{
             transform: `translate3d(${tx * 0.4}px, ${ty * 0.4 + Math.max(8, size * 0.08)}px, 0) scale(0.95)`,
             background:
-              "radial-gradient(circle, rgba(8, 38, 83, 0.55) 0%, rgba(8, 38, 83, 0.18) 58%, transparent 76%)",
+              "radial-gradient(circle, rgba(7, 25, 20, 0.52) 0%, rgba(7, 25, 20, 0.16) 58%, transparent 76%)",
             filter: `blur(${Math.max(8, Math.round(size * 0.08))}px)`,
           }}
         />
 
-        {/* Core 3D shaded royal-blue sphere body */}
+        {/* Core 3D shaded evergreen-mint sphere body */}
         <div
           className="relative h-full w-full overflow-hidden rounded-full"
           style={{
             transform: `translate3d(${tx}px, ${ty}px, 0)`,
             background:
-              "radial-gradient(circle at 31% 26%, #CBE2FF 0%, #8DBEFF 14%, #4388E8 40%, #205DB8 66%, #113C82 86%, #082653 100%)",
+              "radial-gradient(circle at 31% 26%, #E3F9F1 0%, #8FE3C8 14%, #3D9B7E 40%, #1C5849 66%, #123D32 86%, #0B2720 100%)",
             boxShadow:
-              "inset -14px -18px 34px rgba(8, 38, 83, 0.65), inset 10px 10px 24px rgba(212, 232, 255, 0.35), 0 18px 36px rgba(8, 38, 83, 0.34)",
+              "inset -14px -18px 34px rgba(7, 25, 20, 0.65), inset 10px 10px 24px rgba(221, 238, 233, 0.35), 0 18px 36px rgba(7, 25, 20, 0.34)",
           }}
         >
           {/* Soft secondary subsurface bounce highlight */}
@@ -78,7 +78,7 @@ export const OrbitalSphere = forwardRef<HTMLDivElement, OrbitalSphereProps>(func
             className="absolute inset-0 rounded-full"
             style={{
               background:
-                "radial-gradient(circle at 76% 80%, rgba(141, 190, 255, 0.34) 0%, transparent 45%)",
+                "radial-gradient(circle at 76% 80%, rgba(167, 243, 208, 0.34) 0%, transparent 45%)",
             }}
           />
 
@@ -91,8 +91,8 @@ export const OrbitalSphere = forwardRef<HTMLDivElement, OrbitalSphereProps>(func
             <defs>
               <radialGradient id={`rim-${uid}`} cx="32%" cy="28%" r="72%">
                 <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.9" />
-                <stop offset="55%" stopColor="#8DBEFF" stopOpacity="0.48" />
-                <stop offset="100%" stopColor="#174DA1" stopOpacity="0.06" />
+                <stop offset="55%" stopColor="#8FE3C8" stopOpacity="0.5" />
+                <stop offset="100%" stopColor="#123D32" stopOpacity="0.06" />
               </radialGradient>
             </defs>
 

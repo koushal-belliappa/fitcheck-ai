@@ -111,7 +111,7 @@ export function CompleteProfileForm({
         <button
           type="button"
           onClick={onSkip}
-          className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-[12px] text-[13.5px] font-semibold text-[#174DA1] hover:underline dark:text-[#8DBEFF]"
+          className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-[12px] text-[13.5px] font-semibold text-[var(--auth-link)] hover:underline"
         >
           Skip for now
         </button>

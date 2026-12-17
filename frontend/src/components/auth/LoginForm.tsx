@@ -125,7 +125,7 @@ export function LoginForm({
       {statusMessage && (
         <div
           role="status"
-          className="mt-4 rounded-[12px] border border-[#205DB8]/25 bg-[#E7EDF5] px-3.5 py-2.5 text-[13px] font-medium text-[#174DA1] dark:border-[#8DBEFF]/30 dark:bg-[#182742] dark:text-[#C5DEFF]"
+          className="mt-4 rounded-[12px] border border-[var(--forest)]/25 bg-[var(--mist)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--ink)] dark:border-[#6FD4B8]/30 dark:bg-[#1B2B26] dark:text-[#EEF2F0]"
         >
           {statusMessage}
         </div>
@@ -141,7 +141,7 @@ export function LoginForm({
       )}
 
       {loginStep === "identifier" && savedHint && (
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[#205DB8]/25 bg-[#E7EDF5]/80 px-3.5 py-2 text-[12.5px] dark:border-[#8DBEFF]/30 dark:bg-[#182742]">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[var(--forest)]/25 bg-[var(--mist)]/75 px-3.5 py-2 text-[12.5px] dark:border-[#6FD4B8]/30 dark:bg-[#1B2B26]">
           <div className="min-w-0">
             <span className="font-semibold text-[var(--auth-ink)]">
               Saved {savedHint.method === "email" ? "email" : "phone"}:{" "}
@@ -152,7 +152,7 @@ export function LoginForm({
             <button
               type="button"
               onClick={() => onUseSavedHint(savedHint)}
-              className="inline-flex min-h-[36px] cursor-pointer items-center rounded-[8px] bg-[#205DB8] px-2.5 text-[12px] font-semibold text-white hover:bg-[#174DA1]"
+              className="inline-flex min-h-[36px] cursor-pointer items-center rounded-[8px] bg-[#123D32] px-2.5 text-[12px] font-semibold text-white hover:bg-[#0B2720] dark:bg-[#6FD4B8] dark:text-[#0B2720] dark:hover:bg-[#8FE3C8]"
             >
               Use saved login
             </button>
@@ -196,7 +196,7 @@ export function LoginForm({
                 <button
                   type="button"
                   onClick={onToggleIdentifierChannel}
-                  className="inline-flex min-h-[36px] cursor-pointer items-center font-semibold text-[#174DA1] hover:underline dark:text-[#8DBEFF]"
+                  className="inline-flex min-h-[36px] cursor-pointer items-center font-semibold text-[var(--auth-link)] hover:underline"
                 >
                   {isPhoneMode ? "Use email instead" : "Use phone number"}
                 </button>
@@ -242,7 +242,7 @@ export function LoginForm({
 
             <div className="flex items-center justify-between gap-2 rounded-[12px] border border-[var(--auth-input-border)] bg-[var(--auth-input-bg)] px-3.5 py-2">
               <div className="flex min-w-0 items-center gap-2 text-[13.5px]">
-                <span className="text-[#205DB8] dark:text-[#8DBEFF]" aria-hidden="true">
+                <span className="text-[var(--auth-link)]" aria-hidden="true">
                   {isPhoneMode ? <Phone size={15} /> : <Mail size={15} />}
                 </span>
                 <span className="truncate font-medium text-[var(--auth-ink)]">
@@ -252,7 +252,7 @@ export function LoginForm({
               <button
                 type="button"
                 onClick={onEditIdentifier}
-                className="inline-flex min-h-[36px] shrink-0 cursor-pointer items-center rounded-[8px] px-2 text-[12.5px] font-semibold text-[#174DA1] hover:underline dark:text-[#8DBEFF]"
+                className="inline-flex min-h-[36px] shrink-0 cursor-pointer items-center rounded-[8px] px-2 text-[12.5px] font-semibold text-[var(--auth-link)] hover:underline"
               >
                 Change
               </button>
@@ -278,7 +278,7 @@ export function LoginForm({
                   type="checkbox"
                   checked={savePassword}
                   onChange={(e) => onSavePasswordChange(e.target.checked)}
-                  className="h-4 w-4 rounded border-[var(--auth-input-border)] accent-[#205DB8]"
+                  className="h-4 w-4 rounded border-[var(--auth-input-border)] accent-[#123D32] dark:accent-[#6FD4B8]"
                 />
                 <span>Save login password</span>
               </label>
@@ -286,7 +286,7 @@ export function LoginForm({
               <button
                 type="button"
                 onClick={onForgotPassword}
-                className="inline-flex min-h-[44px] cursor-pointer items-center rounded-[8px] px-1.5 font-semibold text-[#174DA1] hover:underline focus-visible:underline dark:text-[#8DBEFF]"
+                className="inline-flex min-h-[44px] cursor-pointer items-center rounded-[8px] px-1.5 font-semibold text-[var(--auth-link)] hover:underline focus-visible:underline"
               >
                 Forgot password?
               </button>
@@ -332,7 +332,7 @@ export function LoginForm({
           <button
             type="button"
             onClick={onSwitchToRegister}
-            className="inline-flex min-h-[44px] cursor-pointer items-center rounded-[8px] px-1.5 font-semibold text-[#174DA1] hover:underline dark:text-[#8DBEFF]"
+            className="inline-flex min-h-[44px] cursor-pointer items-center rounded-[8px] px-1.5 font-semibold text-[var(--auth-link)] hover:underline"
           >
             Create account
           </button>

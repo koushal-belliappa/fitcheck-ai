@@ -49,6 +49,9 @@ python -m alembic upgrade head
 # Seed Sample Tee A, Sample Tee B, and synthetic LoomCraft Basics fixture
 cd ..
 python scripts\seed.py
+
+# Reset database (clear all user accounts, sessions, and temporary try-on files)
+python scripts\reset_db.py
 ```
 
 ### 3. Manual Multi-Terminal Dev Mode (Optional)

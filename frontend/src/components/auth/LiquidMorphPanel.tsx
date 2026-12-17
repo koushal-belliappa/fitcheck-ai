@@ -48,9 +48,9 @@ export function LiquidMorphPanel({
       >
         <defs>
           <linearGradient id="fitcheck-liquid-grad-desktop" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#0E346E" />
-            <stop offset="48%" stopColor="#174DA1" />
-            <stop offset="100%" stopColor="#286BD0" />
+            <stop offset="0%" stopColor="#0B2720" />
+            <stop offset="48%" stopColor="#123D32" />
+            <stop offset="100%" stopColor="#1C5A49" />
           </linearGradient>
           <radialGradient
             id="fitcheck-liquid-glow-desktop"
@@ -58,17 +58,17 @@ export function LiquidMorphPanel({
             cy="24%"
             r="68%"
           >
-            <stop offset="0%" stopColor="#4388E8" stopOpacity="0.52" />
-            <stop offset="65%" stopColor="#205DB8" stopOpacity="0.12" />
-            <stop offset="100%" stopColor="#082653" stopOpacity="0" />
+            <stop offset="0%" stopColor="#6FD4B8" stopOpacity="0.44" />
+            <stop offset="65%" stopColor="#1D6351" stopOpacity="0.14" />
+            <stop offset="100%" stopColor="#0B2720" stopOpacity="0" />
           </radialGradient>
           <filter id="liquid-membrane-shadow" x="-10%" y="-10%" width="120%" height="120%">
             <feDropShadow
               dx="0"
               dy="10"
               stdDeviation="16"
-              floodColor="#082653"
-              floodOpacity="0.32"
+              floodColor="#071914"
+              floodOpacity="0.34"
             />
           </filter>
         </defs>
@@ -96,9 +96,9 @@ export function LiquidMorphPanel({
       >
         <defs>
           <linearGradient id="fitcheck-liquid-grad-mobile" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#0E346E" />
-            <stop offset="52%" stopColor="#174DA1" />
-            <stop offset="100%" stopColor="#2A6ED3" />
+            <stop offset="0%" stopColor="#0B2720" />
+            <stop offset="52%" stopColor="#123D32" />
+            <stop offset="100%" stopColor="#1E614E" />
           </linearGradient>
         </defs>
         <path
@@ -178,7 +178,7 @@ export function LiquidMorphPanel({
         />
       </div>
 
-      {/* LAYER 4: Promotional Branding Content over the Blue Panel */}
+      {/* LAYER 4: Promotional Branding Content over the Evergreen Panel */}
       <div ref={promoContentRef} className="relative z-30 h-full w-full text-white">
         {/* Desktop Left Promo (Sign In mode) / Right Promo (Register mode) */}
         <div className="hidden h-full md:grid md:grid-cols-2">
@@ -193,13 +193,13 @@ export function LiquidMorphPanel({
             </div>
 
             <div className="max-w-[330px] pb-16">
-              <p className="text-[11px] font-semibold tracking-[0.22em] text-[#8DBEFF] uppercase">
+              <p className="text-[11px] font-semibold tracking-[0.22em] text-[#A7F3D0] uppercase">
                 Tailored Size Intelligence
               </p>
               <h2 className="mt-2.5 text-[42px] leading-[1.03] font-semibold tracking-[-0.02em] text-white">
                 WELCOME BACK
               </h2>
-              <p className="mt-3 text-[14px] leading-relaxed text-[#D8E7FF]">
+              <p className="mt-3 text-[14px] leading-relaxed text-[#DDEEE9]">
                 Pick up right where you left off with your measurements, verified charts, and brand
                 fit notes.
               </p>
@@ -219,13 +219,13 @@ export function LiquidMorphPanel({
             </div>
 
             <div className="max-w-[340px] pb-16">
-              <p className="text-[11px] font-semibold tracking-[0.22em] text-[#8DBEFF] uppercase">
+              <p className="text-[11px] font-semibold tracking-[0.22em] text-[#A7F3D0] uppercase">
                 FitCheck Studio Profile
               </p>
               <h2 className="mt-2.5 text-[42px] leading-[1.03] font-semibold tracking-[-0.02em] text-white">
                 HELLO, FRIEND
               </h2>
-              <p className="mt-3 text-[14px] leading-relaxed text-[#D8E7FF]">
+              <p className="mt-3 text-[14px] leading-relaxed text-[#DDEEE9]">
                 Save household body dimensions, track what fits across brands, and unlock virtual
                 try-on previews.
               </p>
@@ -235,19 +235,19 @@ export function LiquidMorphPanel({
           </div>
         </div>
 
-        {/* Mobile Compact Blue Promo Header */}
+        {/* Mobile Compact Evergreen Promo Header */}
         <div className="flex flex-col justify-between px-6 pt-5 pb-12 md:hidden">
           <div className="-ml-1.5">
             <Logo variant="lockup" reverse size={26} decorative />
           </div>
           <div className="mt-3 max-w-[270px]">
-            <p className="text-[10px] font-semibold tracking-[0.2em] text-[#8DBEFF] uppercase">
+            <p className="text-[10px] font-semibold tracking-[0.2em] text-[#A7F3D0] uppercase">
               {isRegister ? "FitCheck Studio Profile" : "Tailored Size Intelligence"}
             </p>
             <h2 className="mt-1 text-[28px] leading-tight font-semibold tracking-[-0.02em] text-white">
               {isRegister ? "HELLO, FRIEND" : "WELCOME BACK"}
             </h2>
-            <p className="mt-1 text-[13px] leading-snug text-[#D8E7FF]">
+            <p className="mt-1 text-[13px] leading-snug text-[#DDEEE9]">
               {isRegister
                 ? "Save measurements and known brand sizes."
                 : "Sign in to access your fit profiles and saved charts."}

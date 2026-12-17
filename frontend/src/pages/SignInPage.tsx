@@ -775,18 +775,13 @@ export default function SignInPage() {
     staggerActive && !reducedMotion ? { animationDelay: `${slot * 45}ms` } : undefined;
 
   return (
-    <div
-      className="font-auth relative flex min-h-dvh flex-col items-center justify-center overflow-x-clip px-3 py-14 sm:px-6"
-      style={{
-        background: "linear-gradient(135deg, #082653 0%, #0E3572 48%, #174DA1 100%)",
-      }}
-    >
+    <div className="cutting-table-grid font-auth relative flex min-h-dvh flex-col items-center justify-center overflow-x-clip bg-[var(--paper)] px-3 py-14 text-[var(--ink)] sm:px-6">
       <AnimatedBackground reducedMotion={reducedMotion} />
 
       <header className="relative z-40 mb-4 flex w-full max-w-[1100px] items-center justify-between gap-3">
         <Link
           to="/"
-          className="inline-flex min-h-[44px] items-center gap-2 rounded-[12px] border border-white/15 bg-white/10 px-3.5 text-[13px] font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/18"
+          className="inline-flex min-h-[44px] items-center gap-2 rounded-[12px] border border-[var(--line)] bg-[var(--surface)]/90 px-3.5 text-[13px] font-semibold text-[var(--ink)] shadow-[0_6px_18px_rgba(18,61,50,0.06)] backdrop-blur-md transition-colors hover:bg-[var(--mist)]"
         >
           <ArrowLeft size={15} aria-hidden="true" />
           <span>Back to FitCheck AI</span>
@@ -937,17 +932,20 @@ export default function SignInPage() {
         />
       </main>
 
-      <footer className="relative z-30 mt-5 text-center text-[12.5px] text-[#C8DCFF]">
+      <footer className="relative z-30 mt-5 text-center text-[12.5px] text-[var(--muted)]">
         <span>
           FitCheck AI never stores measurements or previews longer than needed.{" "}
           <Link
             to="/privacy-policy"
-            className="font-semibold text-white underline underline-offset-4"
+            className="font-semibold text-[var(--forest)] underline underline-offset-4 hover:text-[var(--ink)]"
           >
             Privacy Policy
           </Link>{" "}
           ·{" "}
-          <Link to="/terms" className="font-semibold text-white underline underline-offset-4">
+          <Link
+            to="/terms"
+            className="font-semibold text-[var(--forest)] underline underline-offset-4 hover:text-[var(--ink)]"
+          >
             Terms
           </Link>
         </span>

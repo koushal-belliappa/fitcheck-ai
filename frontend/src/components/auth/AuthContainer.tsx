@@ -22,7 +22,7 @@ export interface AuthContainerProps {
 
 /**
  * 1100x650 split-screen container (stacked vertically on mobile) hosting:
- * Layer 1: Base form surface (#F5F7FA / dark slate)
+ * Layer 1: Base form surface (Home paper/surface ivory in light, charcoal in dark)
  * Layer 2: Independent sign-in and registration forms (only active form focusable)
  * Layer 3-5: Full-container SVG liquid morphing membrane + promo copy + 3D orbital spheres
  */
@@ -77,7 +77,7 @@ export function AuthContainer({
       data-transitioning={isTransitioning ? "true" : "false"}
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
-      className="relative w-full max-w-[1100px] overflow-hidden rounded-[24px] border border-[var(--auth-border)] bg-[var(--auth-form-surface)] shadow-[0_32px_84px_rgba(4,16,40,0.48),0_8px_24px_rgba(8,38,83,0.32)] md:min-h-[650px]"
+      className="relative w-full max-w-[1100px] overflow-hidden rounded-[24px] border border-[var(--auth-border)] bg-[var(--auth-form-surface)] shadow-[0_28px_72px_rgba(18,61,50,0.16),0_8px_24px_rgba(11,39,32,0.1)] dark:shadow-[0_32px_84px_rgba(0,0,0,0.58)] md:min-h-[650px]"
     >
       {/* LAYER 1-2: Responsive Two-Column Form Base */}
       <div

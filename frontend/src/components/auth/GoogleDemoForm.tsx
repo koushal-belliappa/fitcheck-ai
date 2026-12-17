@@ -76,7 +76,7 @@ export function GoogleDemoForm({
 
   return (
     <div className="w-full">
-      <div className="inline-flex items-center gap-2 rounded-full border border-[#205DB8]/30 bg-[#E7EDF5] px-3 py-1 text-[11px] font-semibold tracking-wider text-[#174DA1] uppercase dark:border-[#8DBEFF]/35 dark:bg-[#182742] dark:text-[#C5DEFF]">
+      <div className="inline-flex items-center gap-2 rounded-full border border-[var(--forest)]/25 bg-[var(--mist)] px-3 py-1 text-[11px] font-semibold tracking-wider text-[var(--ink)] uppercase dark:border-[#6FD4B8]/30 dark:bg-[#1B2B26] dark:text-[#EEF2F0]">
         Google OAuth Sandbox
       </div>
       <h1 className="mt-2.5 text-[28px] leading-tight font-semibold tracking-[-0.02em] text-[var(--auth-ink)]">
@@ -129,7 +129,7 @@ export function GoogleDemoForm({
         <button
           type="button"
           onClick={onCancel}
-          className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-[12px] text-[13.5px] font-semibold text-[#174DA1] hover:underline dark:text-[#8DBEFF]"
+          className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-[12px] text-[13.5px] font-semibold text-[var(--auth-link)] hover:underline"
         >
           Back to sign in
         </button>

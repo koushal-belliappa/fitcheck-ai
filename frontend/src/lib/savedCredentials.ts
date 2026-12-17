@@ -6,7 +6,8 @@ export interface SavedLoginHint {
   savedAt: string;
 }
 
-const SAVED_LOGIN_STORAGE_KEY = "fitcheck.saved_login_v1";
+const SAVED_LOGIN_STORAGE_KEY = "fitcheck.saved_login_v2";
+const LEGACY_SAVED_LOGIN_STORAGE_KEYS = ["fitcheck.saved_login_v1"] as const;
 
 interface PasswordCredentialConstructorLike {
   new (init: { id: string; password: string; name?: string }): Credential;
@@ -14,6 +15,9 @@ interface PasswordCredentialConstructorLike {
 
 export function readSavedLoginHint(): SavedLoginHint | null {
   try {
+    for (const legacyKey of LEGACY_SAVED_LOGIN_STORAGE_KEYS) {
+      window.localStorage.removeItem(legacyKey);
+    }
     const raw = window.localStorage.getItem(SAVED_LOGIN_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<SavedLoginHint>;

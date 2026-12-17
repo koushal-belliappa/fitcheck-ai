@@ -1,6 +1,12 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { detectSceneCapabilities, getRecommendedMaxDpr, schedule3DActivation } from "../lib/webgl";
+import {
+  getRecommendedMaxDpr,
+  isLowPowerDevice,
+  prefersReducedMotion,
+  schedule3DActivation,
+  supportsWebGL,
+} from "../lib/webgl";
 import { FitBackground } from "./FitBackground";
 import { LinkDemoForm } from "./LinkDemoForm";
 import { TShirtScene2D } from "./TShirtScene2D";
@@ -20,11 +26,19 @@ export function FrontHero({ onTrySamples }: FrontHeroProps) {
   const [scrollProgress, setScrollProgress] = useState(0);
 
   useEffect(() => {
-    const cap = detectSceneCapabilities();
-    setLowPower(getRecommendedMaxDpr() <= 1.5);
-    setReducedMotion(cap.reducedMotion);
-    if (cap.use2DFallback) return;
-    return schedule3DActivation(() => setCanRender3D(true), { includeScroll: true });
+    const rm = prefersReducedMotion();
+    const lp = isLowPowerDevice();
+    setLowPower(lp || getRecommendedMaxDpr() <= 1.5);
+    setReducedMotion(rm);
+    if (rm || lp) return;
+    return schedule3DActivation(
+      () => {
+        if (supportsWebGL()) {
+          setCanRender3D(true);
+        }
+      },
+      { includeScroll: true }
+    );
   }, []);
 
   useEffect(() => {

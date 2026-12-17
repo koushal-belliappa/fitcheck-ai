@@ -1578,3 +1578,44 @@ def test_import_page_from_browser_snapshot_and_html_with_ownership(
     assert html_item["brand"] == "DUDEME"
     assert html_item["chart_status"] == "ready"
     assert html_item["image_url"] == f"/api/v1/products/{html_item['product_id']}/image"
+
+
+def test_ephemeral_legacy_cookie_version_rejected(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("VERCEL_ENV", "production")
+
+    from app.api.v1 import (
+        EPHEMERAL_CTX_COOKIE,
+        SESSION_COOKIE,
+        _sign_ephemeral_claims,
+        _sign_session_id,
+    )
+    from app.core.config import Settings
+    from app.main import create_app
+
+    cfg = Settings(
+        database_url=f"sqlite:///{tmp_path / 'ephem_legacy.db'}",
+        temp_storage_dir=str(tmp_path / "t_legacy"),
+        cookie_secure=False,
+    )
+    app = create_app(cfg)
+    client = TestClient(app)
+
+    legacy_sid = "sess-legacy-pre-reset"
+    legacy_claims = {
+        "sid": legacy_sid,
+        "uid": "usr-legacy-deleted",
+        "email": "old-removed@example.com",
+        "is_guest": False,
+        "csrf": "legacy-csrf-token-value",
+        "exp_ts": (datetime.now(UTC) + timedelta(days=7)).timestamp(),
+    }
+    client.cookies.set(SESSION_COOKIE, _sign_session_id(legacy_sid, cfg))
+    client.cookies.set(EPHEMERAL_CTX_COOKIE, _sign_ephemeral_claims(legacy_claims, cfg))
+
+    sess = client.get("/api/v1/session")
+    assert sess.status_code == 200
+    body = sess.json()
+    assert body["authenticated"] is False
+    assert body["user"]["is_guest"] is True
+    assert body["user"]["email"] is None

@@ -445,33 +445,35 @@ html.theme-crossfade *::after {
   transition: background-color 5000s ease-in-out 0s;
 }
 
-/* Liquid Morphing 3D Authentication Design Tokens & Micro-interactions */
+/* Liquid Morphing 3D Authentication Design Tokens & Micro-interactions (Home Fitting Table palette) */
 :root {
-  --auth-navy: #082653;
-  --auth-royal: #174da1;
-  --auth-panel: #205db8;
-  --auth-highlight: #4388e8;
-  --auth-sphere-highlight: #8dbeff;
-  --auth-form-surface: #f5f7fa;
-  --auth-input-bg: #e7edf5;
-  --auth-input-border: rgba(23, 77, 161, 0.22);
-  --auth-ink: #101828;
-  --auth-muted: #667085;
-  --auth-danger: #d92d20;
+  --auth-navy: #0b2720;
+  --auth-royal: #123d32;
+  --auth-panel: #164b3e;
+  --auth-highlight: #3d9b7e;
+  --auth-sphere-highlight: #a7f3d0;
+  --auth-form-surface: #ffffff;
+  --auth-input-bg: #f5f1e8;
+  --auth-input-border: rgba(18, 61, 50, 0.22);
+  --auth-ink: #18211e;
+  --auth-muted: #515c58;
+  --auth-link: #123d32;
+  --auth-danger: #b42318;
   --auth-danger-bg: #fef3f2;
-  --auth-border: rgba(255, 255, 255, 0.24);
+  --auth-border: #dfd8ca;
 }
 
 :root[data-theme="dark"],
 :root.dark {
-  --auth-form-surface: #111927;
-  --auth-input-bg: #1c273b;
-  --auth-input-border: rgba(141, 190, 255, 0.24);
-  --auth-ink: #f0f4fa;
-  --auth-muted: #98a6be;
-  --auth-danger: #f97066;
-  --auth-danger-bg: #3b171b;
-  --auth-border: rgba(141, 190, 255, 0.22);
+  --auth-form-surface: #1a201e;
+  --auth-input-bg: #121615;
+  --auth-input-border: rgba(111, 212, 184, 0.26);
+  --auth-ink: #eef2f0;
+  --auth-muted: #a4b0ac;
+  --auth-link: #6fd4b8;
+  --auth-danger: #fda29b;
+  --auth-danger-bg: #361717;
+  --auth-border: #2b3430;
 }
 
 .font-auth {

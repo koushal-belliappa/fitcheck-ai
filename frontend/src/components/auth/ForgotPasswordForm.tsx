@@ -56,13 +56,13 @@ export function ForgotPasswordForm({
     return (
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[12px] font-semibold tracking-[0.14em] text-[#174DA1] uppercase dark:text-[#8DBEFF]">
+          <p className="text-[12px] font-semibold tracking-[0.14em] text-[var(--auth-link)] uppercase">
             Verification Required
           </p>
           <button
             type="button"
             onClick={onExit}
-            className="inline-flex min-h-[44px] cursor-pointer items-center text-[13px] font-semibold text-[#174DA1] hover:underline dark:text-[#8DBEFF]"
+            className="inline-flex min-h-[44px] cursor-pointer items-center text-[13px] font-semibold text-[var(--auth-link)] hover:underline"
           >
             Back to sign in
           </button>
@@ -72,7 +72,7 @@ export function ForgotPasswordForm({
           <div
             role="status"
             data-testid="mock-reset-code-banner"
-            className="rounded-[12px] border border-[#205DB8]/30 bg-[#E7EDF5] px-3.5 py-2.5 text-[13px] font-medium text-[#101828] dark:border-[#8DBEFF]/35 dark:bg-[#182742] dark:text-[#EAF2FF]"
+            className="rounded-[12px] border border-[var(--forest)]/25 bg-[var(--mist)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--ink)] dark:border-[#6FD4B8]/30 dark:bg-[#1B2B26] dark:text-[#EEF2F0]"
           >
             Preview {challenge.deliveryChannel === "phone" ? "SMS" : "email"} code:{" "}
             <strong className="font-mono tracking-[0.18em]">{challenge.devPreviewCode}</strong>
@@ -92,7 +92,7 @@ export function ForgotPasswordForm({
   if (step === "reset") {
     return (
       <div className="w-full">
-        <p className="text-[12px] font-semibold tracking-[0.14em] text-[#174DA1] uppercase dark:text-[#8DBEFF]">
+        <p className="text-[12px] font-semibold tracking-[0.14em] text-[var(--auth-link)] uppercase">
           Password Reset
         </p>
         <h1
@@ -145,7 +145,7 @@ export function ForgotPasswordForm({
           <button
             type="button"
             onClick={onExit}
-            className="inline-flex min-h-[44px] cursor-pointer items-center text-[13.5px] font-semibold text-[#174DA1] hover:underline dark:text-[#8DBEFF]"
+            className="inline-flex min-h-[44px] cursor-pointer items-center text-[13.5px] font-semibold text-[var(--auth-link)] hover:underline"
           >
             Back to sign in
           </button>
@@ -157,7 +157,7 @@ export function ForgotPasswordForm({
   const isPhone = isPhoneLikeInput(identifier);
   return (
     <div className="w-full">
-      <p className="text-[12px] font-semibold tracking-[0.14em] text-[#174DA1] uppercase dark:text-[#8DBEFF]">
+      <p className="text-[12px] font-semibold tracking-[0.14em] text-[var(--auth-link)] uppercase">
         Account Recovery
       </p>
       <h1
@@ -204,7 +204,7 @@ export function ForgotPasswordForm({
         <button
           type="button"
           onClick={onExit}
-          className="inline-flex min-h-[44px] cursor-pointer items-center text-[13.5px] font-semibold text-[#174DA1] hover:underline dark:text-[#8DBEFF]"
+          className="inline-flex min-h-[44px] cursor-pointer items-center text-[13.5px] font-semibold text-[var(--auth-link)] hover:underline"
         >
           Back to sign in
         </button>

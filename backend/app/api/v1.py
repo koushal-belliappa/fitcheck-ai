@@ -112,6 +112,7 @@ router = APIRouter(prefix="/api/v1", tags=["v1"])
 SESSION_COOKIE = "fitcheck_session"
 EPHEMERAL_CTX_COOKIE = "fitcheck_ephemeral_ctx"
 EPHEMERAL_RESET_COOKIE = "fitcheck_ephemeral_reset"
+EPHEMERAL_SESSION_VERSION = "2"
 GOOGLE_OAUTH_COOKIE = "fitcheck_google_oauth"
 CONSENT_VERSION = "2026-12-v1"
 PHONE_CLEAN_RE = re.compile(r"^\+?\d{7,15}$")
@@ -374,6 +375,8 @@ def _hydrate_ephemeral_session(
     claims = _unsign_ephemeral_claims(request.cookies.get(EPHEMERAL_CTX_COOKIE), settings)
     if not claims or claims.get("sid") != session_id:
         return None
+    if claims.get("ver") != EPHEMERAL_SESSION_VERSION:
+        return None
     exp_ts = claims.get("exp_ts")
     now = _utcnow()
     if not isinstance(exp_ts, (int, float)) or exp_ts <= now.timestamp():
@@ -478,6 +481,7 @@ def _set_cookie(
         exp_dt = _as_utc(session_row.expires_at) or (_utcnow() + timedelta(seconds=max_age))
         last_auth_dt = _as_utc(session_row.last_auth_at)
         claims = {
+            "ver": EPHEMERAL_SESSION_VERSION,
             "sid": session_row.id,
             "uid": user.id if user else None,
             "email": user.email if user else None,
@@ -880,6 +884,7 @@ def _set_ephemeral_reset_cookie(
         return
     exp_dt = _as_utc(token_row.expires_at) or (_utcnow() + timedelta(minutes=15))
     claims = {
+        "ver": EPHEMERAL_SESSION_VERSION,
         "tid": token_row.id,
         "uid": user.id,
         "email": user.email,
@@ -918,6 +923,8 @@ def _hydrate_ephemeral_reset_row(
         return None
     claims = _unsign_ephemeral_claims(request.cookies.get(EPHEMERAL_RESET_COOKIE), settings)
     if not claims or claims.get("used"):
+        return None
+    if claims.get("ver") != EPHEMERAL_SESSION_VERSION:
         return None
     exp_ts = claims.get("exp_ts")
     if not isinstance(exp_ts, (int, float)) or exp_ts <= _utcnow().timestamp():

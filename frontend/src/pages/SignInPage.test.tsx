@@ -43,7 +43,7 @@ function renderSignIn(reducedMotion = false, initialRoute = "/login") {
   );
 }
 
-describe("SignInPage — Liquid Morphing Blue-and-White Auth Experience", () => {
+describe("SignInPage — Liquid Morphing Fitting Table Auth Experience", () => {
   beforeEach(() => {
     localStorage.clear();
     bindMockApiToSingleton();
@@ -58,7 +58,14 @@ describe("SignInPage — Liquid Morphing Blue-and-White Auth Experience", () => 
   });
 
   it("renders WELCOME BACK promo, phone-first Step 1, Continue with Google, orbital spheres, SVG liquid panel, and Continue as guest", async () => {
+    window.localStorage.setItem(
+      "fitcheck.saved_login_v1",
+      JSON.stringify({ method: "email", identifier: "legacy@example.com", savedAt: "2026-01-01" })
+    );
     renderSignIn(true);
+    await waitFor(() => {
+      expect(window.localStorage.getItem("fitcheck.saved_login_v1")).toBeNull();
+    });
 
     expect(screen.getByTestId("auth-liquid-container")).toBeInTheDocument();
     expect(screen.getByTestId("liquid-morph-panel")).toHaveAttribute("data-auth-mode", "login");
@@ -115,7 +122,7 @@ describe("SignInPage — Liquid Morphing Blue-and-White Auth Experience", () => 
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
 
     await waitFor(() => {
-      const saved = window.localStorage.getItem("fitcheck.saved_login_v1");
+      const saved = window.localStorage.getItem("fitcheck.saved_login_v2");
       expect(saved).toContain("+1 555-333-4444");
       expect(saved).not.toContain("OldPassword9!");
     });

@@ -166,7 +166,7 @@ export function RegisterForm({
             type="checkbox"
             checked={savePassword}
             onChange={(e) => onSavePasswordChange(e.target.checked)}
-            className="h-4 w-4 rounded border-[var(--auth-input-border)] accent-[#205DB8]"
+            className="h-4 w-4 rounded border-[var(--auth-input-border)] accent-[#123D32] dark:accent-[#6FD4B8]"
           />
           <span>Save login password on this device</span>
         </label>
@@ -189,7 +189,7 @@ export function RegisterForm({
           <button
             type="button"
             onClick={onSwitchToLogin}
-            className="inline-flex min-h-[44px] cursor-pointer items-center rounded-[8px] px-1.5 font-semibold text-[#174DA1] hover:underline dark:text-[#8DBEFF]"
+            className="inline-flex min-h-[44px] cursor-pointer items-center rounded-[8px] px-1.5 font-semibold text-[var(--auth-link)] hover:underline"
           >
             Sign in
           </button>
