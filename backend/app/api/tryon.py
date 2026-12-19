@@ -319,7 +319,7 @@ def get_tryon_job(
     db: Session = Depends(_get_db),
 ) -> TryOnJobStatusResponse:
     sess = _resolve_or_init_session(request, response, db)
-    cleanup_expired_records(db)
+    cleanup_expired_records(db, job_id=job_id)
     job = db.get(TryOnJobRow, job_id)
     if job is None:
         raise AppError(code="JOB_NOT_FOUND", message="Try-on job not found.", status_code=404)
@@ -390,7 +390,7 @@ def get_private_tryon_original(
     db: Session = Depends(_get_db),
 ) -> Response:
     sess = _resolve_or_init_session(request, response, db)
-    cleanup_expired_records(db)
+    cleanup_expired_records(db, job_id=job_id)
     job = db.get(TryOnJobRow, job_id)
     if job is None:
         raise AppError(code="JOB_NOT_FOUND", message="Original image not found.", status_code=404)
@@ -428,7 +428,7 @@ def get_private_tryon_result(
     db: Session = Depends(_get_db),
 ) -> Response:
     sess = _resolve_or_init_session(request, response, db)
-    cleanup_expired_records(db)
+    cleanup_expired_records(db, job_id=job_id)
     job = db.get(TryOnJobRow, job_id)
     if job is None:
         raise AppError(code="JOB_NOT_FOUND", message="Preview not found.", status_code=404)

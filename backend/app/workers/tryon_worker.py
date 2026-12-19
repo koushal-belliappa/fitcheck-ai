@@ -28,13 +28,15 @@ DEFAULT_GARMENT_FALLBACK_SVG = (
 )
 
 
-def cleanup_expired_records(db: Session) -> int:
+def cleanup_expired_records(db: Session, *, job_id: str | None = None) -> int:
     """Reclaim one bounded batch per poll without loading active image blobs."""
     now = datetime.now(UTC)
     cleaned = 0
+    query = select(TryOnJobRow)
+    if job_id is not None:
+        query = query.where(TryOnJobRow.id == job_id)
     jobs = db.scalars(
-        select(TryOnJobRow)
-        .where(
+        query.where(
             TryOnJobRow.expires_at <= now,
             or_(
                 TryOnJobRow.state.not_in(("expired", "cancelled")),
@@ -64,6 +66,11 @@ def cleanup_expired_records(db: Session) -> int:
             job.stage = "Auto-deleted after retention window"
             increment_counter(db, "tryon_expired")
         cleaned += 1
+
+    if job_id is not None:
+        if cleaned:
+            db.commit()
+        return cleaned
 
     sessions = db.scalars(
         select(SessionRow)

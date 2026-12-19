@@ -244,26 +244,6 @@ components:
           type: [string, "null"]
           maxLength: 32
 
-    GoogleDemoAuthRequest:
-      type: object
-      required: [email]
-      properties:
-        email:
-          type: string
-          format: email
-          maxLength: 254
-        full_name:
-          type: [string, "null"]
-          maxLength: 100
-        username:
-          type: [string, "null"]
-          minLength: 3
-          maxLength: 32
-        date_of_birth:
-          type: [string, "null"]
-          minLength: 10
-          maxLength: 10
-
     ChartRow:
       type: object
       required: [size_label]
@@ -1245,6 +1225,12 @@ paths:
                 $ref: "#/components/schemas/ChartDraftResponse"
         "422":
           description: Unreadable or unsupported chart image
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StandardError"
+        "503":
+          description: OCR service unavailable or scan timed out
           content:
             application/json:
               schema:

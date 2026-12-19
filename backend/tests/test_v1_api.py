@@ -598,7 +598,9 @@ def test_worker_fashn_reconciliation_private_results_deletion_and_quota(
         assert res_file.is_file()
         row1.expires_at = datetime.now(UTC) - timedelta(minutes=5)
         db.commit()
-        cleanup_expired_records(db)
+        assert cleanup_expired_records(db, job_id="unrelated") == 0
+        assert cleanup_expired_records(db, job_id=row1.id) == 1
+        assert cleanup_expired_records(db) == 0
         assert not res_file.exists()
 
     assert client.get(f"/api/v1/tryon/results/{j1}").status_code == 410
