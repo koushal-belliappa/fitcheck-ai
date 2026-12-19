@@ -4,7 +4,7 @@ x-runtime: &runtime
   environment:
     APP_ENV: ${APP_ENV:-development}
     SESSION_SECRET: ${SESSION_SECRET:-dev-only-change-before-production}
-    DATABASE_URL: ${DATABASE_URL:-sqlite:////data/fitcheck.db}
+    DATABASE_URL: ${COMPOSE_DATABASE_URL:-sqlite:////data/fitcheck.db}
     TEMP_STORAGE_DIR: /data/media
     PAGE_FETCHER_PROVIDER: http
     ALLOWED_RETAILER_HOSTS: "${ALLOWED_RETAILER_HOSTS:-*}"

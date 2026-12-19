@@ -1,17 +1,75 @@
-# Architecture Overview
+# FitCheck AI architecture
 
-## Principles
+## Request flow
 
-1. **Deterministic sizing independent of image gen, log-in, and paid APIs**: Size decisions come exclusively from `backend/app/domain/fit_engine/engine.py` (pure Python with zero FastAPI, SQLAlchemy, HTTP, or LLM imports).
-2. **Category module isolation**: Tops (`app/domain/categories/tops.py`) are enabled in the First Working Release; shoes (`shoes.py`) and trousers (`trousers.py`) sit in separate domain modules reserved for post-release expansion.
-3. **Permitted retailer safety & 7-day public cache**: External fetches (`app/providers/retailer.py`) accept HTTPS allowlisted hosts (`ALLOWED_RETAILER_HOSTS`), check DNS/IP targets across redirects (`max 3`), bound size/timeout, omit user credentials, store field-level provenance + `observed_at`, cache public products up to 7 days, and isolate manual/uploaded shopper charts in private ownership.
-4. **Durable try-on worker & strict private storage**: `app/workers/tryon_worker.py` polls queued/in-flight jobs, deduplicates `(owner_session_id, idempotency_key)` and persisted `provider_job_id`, calls `FashnTryOnAdapter` (`tryon-v1.6`, `return_base64=True`) or `MockTryOnProvider`, serves outputs strictly via authorized `GET /api/v1/tryon/results/{job_id}`, and deletes expired photos/results at `<= 1 hour` or immediately on `DELETE`.
-5. **Dual-mode frontend contract**: Shared `/contracts/openapi.yaml` and `/contracts/fixtures/*.json` keep `VITE_API_MODE=live` and `VITE_API_MODE=mock` strictly aligned without silent live-to-demo fallback.
+React Router serves the landing and sign-in pages and lazy-loads workspace routes.
+The production build creates landing.html, signin.html and spa.html in frontend/dist.
+FastAPI can serve this directory directly. Vercel serves static files and directs
+API requests to api/index.py. The browser client in frontend/src/lib/v1Api.ts
+uses live requests by default. Explicit mock mode uses offline fixtures.
 
-## Directory Layout
+The FastAPI entry point is backend/app/main.py. The v1 router mounts these modules
+under /api/v1.
 
-- `contracts/`: Canonical OpenAPI 3.1.0 specification (`/api/v1`) and example fixtures.
-- `backend/alembic/`: SQLite & PostgreSQL compatible migrations (`0001_initial_schema`).
-- `backend/app/{api,core,domain,models,providers,schemas,workers}`: FastAPI routes, isolated fit engine, SQLAlchemy 2.0 models, adapters (`retailer`, `extractors`, `pose`, `tryon`), and durable background worker.
-- `frontend/`: React + Vite + TypeScript UI with lazy React Three Fiber 3D scenes, 2D SVG fallbacks, and Motion UI transitions.
-- `scripts/`: `seed.py`, `eval.py`, `start.py`, `dev.py`, and CI verification helpers.
+| Module | Responsibilities |
+| --- | --- |
+| shared.py | Sessions, CSRF, ownership, serialization and sample catalog |
+| accounts.py | Sign-in, password recovery, Google OAuth and account updates |
+| products.py | URL import, browser snapshots, chart confirmation and photos |
+| recommendations.py | Measurements and deterministic size selection |
+| tryon.py | Consent, jobs, private media and style feedback |
+| personal.py | Profiles, history, wishlist, shares, export and account deletion |
+
+Google sign-in requires server-side client credentials and an exact callback URL.
+The callback verifies state and email. The live API has no demo Google login.
+The older auth.py and health.py routers are mounted separately.
+
+## Import and sizing
+
+The HTTP provider checks public HTTPS targets against the configured retailer
+allowlist and handles bounded redirects. It parses structured data, HTML tables,
+storefront metadata and selected embedded JSON. A product can contain up to 40
+gallery candidates. Retailers can redirect, block requests, or omit measurements.
+Use browser import or manual entry when the returned details are incomplete.
+
+The screenshot endpoint validates and re-encodes pixels, then runs local English
+Tesseract with a 12-second timeout. It expects a header and aligned measurement
+rows. Crop unrelated text, include units and review all rows before confirming.
+Unusable images return 422. Missing or failed OCR returns 503. Manual entry
+continues to work. The deterministic engine in domain/fit_engine/engine.py uses
+the confirmed measurements independently of image generation.
+
+## Storage and lifecycle
+
+Alembic owns versioned database changes. Run migrations once before starting
+the API and worker. The shared database initializer checks the revision and
+creates metadata for unversioned disposable databases. For legacy databases
+without migration history, back up first and compare the schema with the
+migration chain before establishing a baseline. Never stamp an unknown schema.
+SQLite connections enable foreign keys so user deletion cascades to owned rows.
+The account endpoint also removes job files. Account deletion requires recent
+authentication.
+
+Use one worker per deployment. It polls database jobs and processes bounded
+cleanup batches of up to 50 expired jobs and 250 expired guest sessions.
+Private media requests check expiration separately. Expired rows can await the
+next cleanup batch. Keep the worker running even during idle traffic.
+The local composite provider overlays an image. FASHN requires external
+credentials and network access. Try-on images remain private to the owner.
+
+## Frontend maintenance review
+
+ProductIntakePanel combines retailer import, browser snapshots, gallery state,
+manual entry and the editable size chart. Extracting the chart editor and
+gallery first would let each reset its own state when the product changes.
+PersonalToolsPage manages profiles, history and saved items. Keep requests and
+loading states scoped to the relevant tab when separating these views.
+SignInPage coordinates recovery, profile completion, OAuth return and animations.
+Preserve return URLs and keyboard focus when moving these transitions into a
+dedicated hook. The workspace, sign-in and browser tests cover these boundaries.
+
+## Deployment
+
+See README.md for Compose, environment variables and Vercel limitations.
+The OpenAPI contract and examples live in contracts/. Tests run against
+temporary databases. The real pixel test requires the Tesseract executable.

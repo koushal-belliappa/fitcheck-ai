@@ -180,6 +180,26 @@ npm run test:e2e
 
 ---
 
+## Running the app and worker in Docker
+
+Run `docker compose build app` followed by `docker compose up -d --no-build`.
+All three services share the same image. The migration job must exit successfully
+before the web service and worker start. Open http://localhost:8000 and check
+`docker compose ps -a` and `docker compose logs worker`. Use `docker compose down`
+to stop the services while preserving the named data volume.
+
+Compose stores SQLite and temporary media under /data. Set COMPOSE_DATABASE_URL
+to use a shared PostgreSQL database. The separate local DATABASE_URL does not
+override the Compose volume. For production, configure APP_ENV=production,
+a unique SESSION_SECRET, HTTPS, the permitted retailer hosts, OAuth credentials
+and any required provider keys. Set TRYON_PROVIDER=fashn and FASHN_API_KEY for
+external generation. The default Compose provider is local_composite.
+
+Outside Docker, start from backend with `python -m alembic upgrade head` before
+launching the API and `python -m app.workers.tryon_worker` using the same database
+and storage. The Windows launcher runs these steps. Screenshot scanning requires
+Tesseract with English language data on PATH. The Docker image includes it.
+
 ## Deploying on Vercel
 
 The root [`vercel.json`](vercel.json), [`requirements.txt`](requirements.txt), and [`api/index.py`](api/index.py) bundle the React + Vite frontend (`frontend/dist`) onto Vercel's static CDN and deploy the FastAPI backend as a Python Serverless Function at `/api/*`:
@@ -187,3 +207,14 @@ The root [`vercel.json`](vercel.json), [`requirements.txt`](requirements.txt), a
 - Static assets and prerendered SPA routes are served from `frontend/dist` (`installCommand`: `cd frontend && npm ci`, `buildCommand`: `cd frontend && npm run build`).
 - `/api` and `/api/*` rewrite to [`api/index.py`](api/index.py), exposing `app` from `backend/app/main.py`.
 - For persistent accounts, saved profiles, history, and wishlists across serverless invocations, set `DATABASE_URL` (for example a Vercel Marketplace Neon Postgres store) and a random `SESSION_SECRET` in your Vercel Project Environment Variables. Without `DATABASE_URL`, Vercel falls back to an ephemeral `/tmp/fitcheck.db` SQLite store per warm instance.
+
+
+### Serverless limitations
+
+Run Alembic against the shared database before publishing an updated API.
+The Vercel function does not host the polling worker or package Tesseract.
+Use a persistent worker with access to the same database and any referenced
+media. For full local OCR and shared filesystem support use the Docker deployment.
+Set PAGE_FETCHER_PROVIDER=http and ALLOWED_RETAILER_HOSTS for live product
+imports. Configure GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET on the server and
+register the HTTPS /api/v1/auth/google/callback URL for your deployment domain.
