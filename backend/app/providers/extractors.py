@@ -212,146 +212,60 @@ def extract_chart_from_html(
     return best_chart
 
 
-def draft_chart_from_screenshot_filename(
-    filename: str | None, category: str | None = None
-) -> dict[str, object]:
-    """Produce an editable OCR draft aligned to product category or ambiguous fixture."""
-    name_lower = (filename or "").lower()
-    if "ambiguous" in name_lower:
-        return {
-            "chart_kind": "garment",
-            "unit": "cm",
-            "measurement_basis": "laid_flat",
-            "confidence": 0.61,
-            "rows": [
-                {"size_label": "1", "chest_min": 50, "chest_max": 52},
-                {"size_label": "2", "chest_min": 54, "chest_max": 56},
-            ],
-            "warnings": [
-                "Units and flat-width vs body-circumference basis could not be confirmed "
-                "from screenshot header."
-            ],
-        }
+def scan_chart(image: bytes, category: str) -> ParsedTableChart:
+    """Run local English OCR on validated pixels. Never infer rows from filenames."""
+    import subprocess
 
-    cat = (category or "").strip().lower()
-    if cat == "shoes" or any(k in name_lower for k in ("shoe", "sneaker", "boot", "foot")):
-        return {
-            "chart_kind": "body",
-            "unit": "cm",
-            "measurement_basis": "circumference",
-            "confidence": 0.84,
-            "rows": [
-                {"size_label": "US 7 / EU 40", "foot_length_min": 24.5, "foot_length_max": 25.0},
-                {"size_label": "US 8 / EU 41", "foot_length_min": 25.5, "foot_length_max": 26.0},
-                {"size_label": "US 9 / EU 42", "foot_length_min": 26.5, "foot_length_max": 27.0},
-                {"size_label": "US 10 / EU 43", "foot_length_min": 27.5, "foot_length_max": 28.0},
-            ],
-            "warnings": [
-                "Confirm the extracted EU/US/UK shoe labels and foot length numbers "
-                "against your screenshot."
-            ],
-        }
+    from app.core.errors import AppError
 
-    if cat == "trousers" or any(k in name_lower for k in ("pant", "trouser", "jean", "denim")):
-        return {
-            "chart_kind": "body",
-            "unit": "cm",
-            "measurement_basis": "circumference",
-            "confidence": 0.82,
-            "rows": [
-                {
-                    "size_label": "30 / S",
-                    "waist_min": 76,
-                    "waist_max": 79,
-                    "hip_min": 92,
-                    "hip_max": 95,
-                    "inseam_min": 78,
-                    "inseam_max": 79,
-                },
-                {
-                    "size_label": "32 / M",
-                    "waist_min": 80,
-                    "waist_max": 84,
-                    "hip_min": 96,
-                    "hip_max": 100,
-                    "inseam_min": 79,
-                    "inseam_max": 80,
-                },
-                {
-                    "size_label": "34 / L",
-                    "waist_min": 85,
-                    "waist_max": 89,
-                    "hip_min": 101,
-                    "hip_max": 105,
-                    "inseam_min": 80,
-                    "inseam_max": 81,
-                },
-            ],
-            "warnings": [
-                "Confirm waist/hip circumference vs flat-laid trouser measurement "
-                "and units before calculating."
-            ],
-        }
+    try:
+        result = subprocess.run(
+            ["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "6"],
+            input=image,
+            capture_output=True,
+            timeout=12,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise AppError(
+            code="OCR_UNAVAILABLE",
+            status_code=503,
+            message="Chart scanning is unavailable. Enter the measurements manually.",
+        ) from exc
+    return parse_chart_text(result.stdout.decode("utf-8", errors="replace"), category)
 
-    if cat == "dress" or any(k in name_lower for k in ("dress", "gown", "midi", "maxi")):
-        return {
-            "chart_kind": "body",
-            "unit": "cm",
-            "measurement_basis": "circumference",
-            "confidence": 0.83,
-            "rows": [
-                {
-                    "size_label": "S",
-                    "chest_min": 84,
-                    "chest_max": 88,
-                    "waist_min": 66,
-                    "waist_max": 70,
-                    "hip_min": 90,
-                    "hip_max": 94,
-                    "length_min": 108,
-                    "length_max": 110,
-                },
-                {
-                    "size_label": "M",
-                    "chest_min": 89,
-                    "chest_max": 94,
-                    "waist_min": 71,
-                    "waist_max": 76,
-                    "hip_min": 95,
-                    "hip_max": 100,
-                    "length_min": 110,
-                    "length_max": 112,
-                },
-                {
-                    "size_label": "L",
-                    "chest_min": 95,
-                    "chest_max": 101,
-                    "waist_min": 77,
-                    "waist_max": 83,
-                    "hip_min": 101,
-                    "hip_max": 107,
-                    "length_min": 112,
-                    "length_max": 114,
-                },
-            ],
-            "warnings": [
-                "Confirm dress bust, waist, hip ranges and cm/in units against the "
-                "uploaded chart image."
-            ],
-        }
 
-    return {
-        "chart_kind": "garment",
-        "unit": "cm",
-        "measurement_basis": "laid_flat",
-        "confidence": 0.82,
-        "rows": [
-            {"size_label": "S", "chest_min": 49, "chest_max": 51},
-            {"size_label": "M", "chest_min": 52, "chest_max": 54},
-            {"size_label": "L", "chest_min": 55, "chest_max": 57},
-        ],
-        "warnings": [
-            "Confirm OCR units (cm vs in), laid-flat width "
-            "(e.g. 54 cm = 108 cm chest circumference), and body vs garment chart."
-        ],
-    }
+def parse_chart_text(text: str, category: str) -> ParsedTableChart:
+    from app.core.errors import AppError
+
+    lines = [line.replace("|", " ").strip() for line in text.splitlines() if line.strip()]
+    for index, line in enumerate(lines):
+        if not re.search(r"\b(size|label|uk|eu|us)\b", line, re.I):
+            continue
+        headers = re.findall(
+            r"\b(?:size|label|uk|eu|us|chest|bust|waist|hips?|inseam|shoulder|"
+            r"sleeve(?: length)?|foot(?: length)?|length)\b",
+            line,
+            re.I,
+        )
+        if len(headers) < 2:
+            continue
+        context = " ".join(lines[max(0, index - 1) : index + 1])
+        headers[-1] += " " + " ".join(
+            re.findall(r"\b(?:flat|half|garment|cm|in|inch|inches)\b", context, re.I)
+        )
+        rows = [headers]
+        for raw in lines[index + 1 :]:
+            cells = re.sub(r"(?<=\d)\s*[-??]\s*(?=\d)", "-", raw).split()
+            if len(cells) == len(headers):
+                rows.append(cells)
+        parsed = _score_and_parse_table(rows, category_hint=category)
+        if parsed:
+            return parsed[1]
+    raise AppError(
+        code="CHART_UNREADABLE",
+        status_code=422,
+        message=(
+            "No readable size table found. Crop to the headers and rows or enter sizes manually."
+        ),
+    )

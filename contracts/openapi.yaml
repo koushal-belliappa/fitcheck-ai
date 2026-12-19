@@ -54,6 +54,8 @@ components:
           type: [string, "null"]
         date_of_birth:
           type: [string, "null"]
+        picture_url:
+          type: [string, "null"]
         display_name:
           type: string
         auth_provider:
@@ -79,7 +81,7 @@ components:
           default: false
         google_signin_mode:
           type: string
-          enum: [oauth, demo, unconfigured, disabled]
+          enum: [oauth, unconfigured, disabled]
         google_client_configured:
           type: boolean
         profile_incomplete:
@@ -376,6 +378,14 @@ components:
               type: [string, "null"]
             rating_text:
               type: [string, "null"]
+            colour_images:
+              type: object
+              additionalProperties:
+                type: string
+            attributes:
+              type: object
+              additionalProperties:
+                type: string
             gallery_urls:
               type: array
               items:
@@ -1045,6 +1055,14 @@ paths:
               schema:
                 $ref: "#/components/schemas/SessionResponse"
 
+    delete:
+      summary: Delete authenticated account (requires recent authentication)
+      security:
+        - CsrfHeader: []
+      responses:
+        "200":
+          description: Account deleted
+
   /auth/google/start:
     get:
       summary: Initiate Google OAuth 2.0 sign-in redirect when client keys are configured
@@ -1079,25 +1097,6 @@ paths:
       responses:
         "302":
           description: Redirect back to the app with signed-in session or error state
-
-  /auth/google/demo:
-    post:
-      summary: Demo Google sign-in sandbox when Google OAuth client credentials are not configured
-      security:
-        - CsrfHeader: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/GoogleDemoAuthRequest"
-      responses:
-        "200":
-          description: Signed in via demo Google profile
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/SessionResponse"
 
   /products/samples:
     get:
@@ -1714,12 +1713,3 @@ paths:
       responses:
         "200":
           description: Full account JSON export
-
-  /account:
-    delete:
-      summary: Delete authenticated account (requires recent authentication)
-      security:
-        - CsrfHeader: []
-      responses:
-        "200":
-          description: Account deleted

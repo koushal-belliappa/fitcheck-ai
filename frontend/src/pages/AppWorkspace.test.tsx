@@ -318,7 +318,13 @@ describe("AppHomePage end-to-end flows", () => {
         description: "Breathable European flax overshirt with matte buttons.",
         material: "100% Organic Linen",
         rating_text: "4.7 / 5 (86 reviews)",
-        gallery_urls: ["/brand/sample-tee-a.svg", "/brand/sample-tee-b.svg"],
+        colour_images: { Grey: "/photos/3" },
+        attributes: { Colours: "Blue, Grey", Discount: "20%" },
+        gallery_urls: [
+          "/brand/sample-tee-a.svg",
+          "/brand/sample-tee-b.svg",
+          ...Array.from({ length: 6 }, (_, i) => "/photos/" + i),
+        ],
         fetch_note: null,
       },
     });
@@ -338,6 +344,19 @@ describe("AppHomePage end-to-end flows", () => {
     expect(card).toHaveTextContent("100% Organic Linen");
     expect(card).toHaveTextContent("4.7 / 5 (86 reviews)");
     expect(card).toHaveTextContent("Breathable European flax overshirt");
+
+    expect(card).toHaveTextContent("Blue, Grey");
+    expect(card).toHaveTextContent("20%");
+    fireEvent.click(screen.getByRole("button", { name: "Preview Grey" }));
+    expect(screen.getByAltText("Garment-Washed Linen Overshirt")).toHaveAttribute(
+      "src",
+      "/photos/3"
+    );
+    fireEvent.click(screen.getByRole("button", { name: "View item photo 8" }));
+    expect(screen.getByAltText("Garment-Washed Linen Overshirt")).toHaveAttribute(
+      "src",
+      "/photos/5"
+    );
 
     // Gallery switcher switches displayed item photo cleanly
     fireEvent.click(screen.getByRole("button", { name: "View item photo 2" }));

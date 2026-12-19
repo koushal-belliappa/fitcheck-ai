@@ -38,6 +38,16 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
+        # Historical revision identifiers exceed Alembic's 32-character default.
+        if connection.dialect.name == "postgresql":
+            with connection.begin():
+                connection.exec_driver_sql(
+                    "CREATE TABLE IF NOT EXISTS alembic_version "
+                    "(version_num VARCHAR(128) PRIMARY KEY)"
+                )
+                connection.exec_driver_sql(
+                    "ALTER TABLE alembic_version ALTER COLUMN version_num TYPE VARCHAR(128)"
+                )
         context.configure(connection=connection, target_metadata=target_metadata)
         with context.begin_transaction():
             context.run_migrations()

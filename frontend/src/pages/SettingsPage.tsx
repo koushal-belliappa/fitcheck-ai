@@ -270,6 +270,14 @@ export default function SettingsPage() {
               className="scroll-mt-24 rounded-[18px] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--card-shadow)] sm:p-8"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
+                {session?.user.picture_url && (
+                  <img
+                    src={session.user.picture_url}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    className="mb-3 h-14 w-14 rounded-full object-cover"
+                  />
+                )}
                 <h2
                   id="settings-profile-heading"
                   className="font-display inline-flex items-center gap-2 text-[24px] font-bold"

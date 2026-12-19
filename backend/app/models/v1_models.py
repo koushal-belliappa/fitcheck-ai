@@ -16,6 +16,7 @@ class UserRow(Base, TimestampMixin):
     date_of_birth: Mapped[str | None] = mapped_column(String(10), nullable=True)
     auth_provider: Mapped[str] = mapped_column(String(24), default="password", nullable=False)
     password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
+    picture_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     display_name: Mapped[str] = mapped_column(String(100), nullable=False)
 
 
@@ -29,7 +30,9 @@ class SessionRow(Base, TimestampMixin):
     csrf_token: Mapped[str] = mapped_column(String(128), nullable=False)
     is_guest: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     last_auth_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), index=True, nullable=False
+    )
 
 
 class PasswordResetTokenRow(Base, TimestampMixin):
@@ -167,7 +170,9 @@ class TryOnJobRow(Base, TimestampMixin):
     result_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
     error_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     poll_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), index=True, nullable=True
+    )
 
 
 class TelemetryCounterRow(Base):

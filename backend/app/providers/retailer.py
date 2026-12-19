@@ -508,9 +508,9 @@ class _ProductPageParser(HTMLParser):
                 or best_dyn
                 or attr_map.get("data-zoom-image")
                 or best_srcset
-                or attr_map.get("src")
                 or attr_map.get("data-src")
                 or attr_map.get("data-lazy-src")
+                or attr_map.get("src")
                 or ""
             ).strip()
             lower_src = src.lower()
@@ -634,10 +634,11 @@ def _extract_ld_product(blocks: list[str]) -> dict[str, object]:
             )
             if any("product" in t for t in types):
                 return node
-            if "@graph" in node:
-                found = find_product(node["@graph"])
-                if found:
-                    return found
+            for key in ("mainEntity", "@graph", "itemOffered"):
+                if key in node:
+                    found = find_product(node[key])
+                    if found:
+                        return found
         return None
 
     for raw in blocks[:8]:
@@ -1262,9 +1263,45 @@ def extract_product_from_html(
     material: str | None = None
     rating_text: str | None = None
 
+    colour_images: dict[str, str] = {}
+    attributes: dict[str, str] = {}
+    options: dict[str, list[str]] = {}
+
+    def add_option(label: str, values: object) -> None:
+        for value in values if isinstance(values, list) else [values]:
+            if isinstance(value, dict):
+                value = value.get("name") or value.get("value")
+            if isinstance(value, (str, int, float)):
+                clean = sanitize_text(str(value), max_len=80)
+                if clean:
+                    group = options.setdefault(label, [])
+                    if clean not in group and len(group) < 40:
+                        group.append(clean)
+
+    def add_pricing(offer: dict[str, Any]) -> None:
+        currency = offer.get("priceCurrency") or offer.get("currency")
+        original = offer.get("compare_at_price") or offer.get("listPrice")
+        specs = offer.get("priceSpecification")
+        for spec in specs if isinstance(specs, list) else [specs]:
+            if isinstance(spec, dict) and str(spec.get("priceType")).endswith(
+                ("StrikethroughPrice", "ListPrice")
+            ):
+                original = spec.get("price")
+                currency = spec.get("priceCurrency") or currency
+        try:
+            previous = float(str(original))
+            current = float(str(offer.get("price")))
+            if 0 <= current < previous and previous < float("inf"):
+                attributes["Original price"] = _format_price_text(currency, original) or str(
+                    original
+                )
+                attributes["Discount"] = f"{(1 - current / previous):.0%}"
+        except (ValueError, TypeError):
+            pass
+
     def _add_gallery(src: str | None) -> None:
         safe = _safe_https_image_url(src, current_url)
-        if safe and safe not in gallery_urls and len(gallery_urls) < 6:
+        if safe and safe not in gallery_urls and len(gallery_urls) < 40:
             gallery_urls.append(safe)
 
     if response_text and _looks_like_bot_challenge(response_text):
@@ -1309,20 +1346,33 @@ def extract_product_from_html(
             imgs = prod.get("images") or []
             if isinstance(imgs, list):
                 for img_item in imgs:
-                    if isinstance(img_item, dict) and img_item.get("src"):
+                    if isinstance(img_item, str):
+                        _add_gallery(img_item)
+                    elif isinstance(img_item, dict) and img_item.get("src"):
                         _add_gallery(str(img_item["src"]))
             if isinstance(prod.get("image"), dict) and prod["image"].get("src"):
                 _add_gallery(str(prod["image"]["src"]))
             image_url = gallery_urls[0] if gallery_urls else None
             variants_list = prod.get("variants") or []
+            size_key = None if prod.get("options") else "option1"
+            for index, option in enumerate(prod.get("options") or [], start=1):
+                if not isinstance(option, dict):
+                    continue
+                name = str(option.get("name") or "").lower()
+                if name == "size":
+                    size_key = f"option{index}"
+                    add_option("Sizes", option.get("values"))
+                elif name in ("color", "colour"):
+                    add_option("Colours", option.get("values"))
             for v in variants_list:
                 if isinstance(v, dict):
                     if not price_text and v.get("price") is not None:
-                        price_text = _format_price_text("USD", v["price"])
-                    if v.get("option1"):
-                        lbl = sanitize_text(str(v["option1"]), max_len=24)
-                        if lbl and "available" in v:
-                            stock_by_size[lbl] = bool(v["available"])
+                        price_text = _format_price_text(prod.get("currency"), v["price"])
+                        add_pricing({**v, "currency": prod.get("currency")})
+                    if size_key and v.get(size_key):
+                        lbl = sanitize_text(str(v[size_key]), max_len=24)
+                        if lbl and isinstance(v.get("available"), bool):
+                            stock_by_size[lbl] = stock_by_size.get(lbl, False) or v["available"]
             body_html = str(prod.get("body_html") or "")
             if body_html:
                 description = sanitize_text(body_html, max_len=400) or None
@@ -1469,6 +1519,34 @@ def extract_product_from_html(
             for sz in amz_sizes:
                 stock_by_size[sz] = True
 
+        for label, key in (("Fit", "fit"), ("SKU", "sku"), ("Pattern", "pattern")):
+            add_option(label, ld_prod.get(key))
+        properties = ld_prod.get("additionalProperty")
+        for prop in properties if isinstance(properties, list) else [properties]:
+            if isinstance(prop, dict) and str(prop.get("name")).lower() in ("fit", "fit type"):
+                add_option("Fit", prop.get("value"))
+        variants = ld_prod.get("hasVariant")
+        for item in [ld_prod, *(variants[:100] if isinstance(variants, list) else [])]:
+            if not isinstance(item, dict):
+                continue
+            add_option("Colours", item.get("color"))
+            add_option("Sizes", item.get("size"))
+            offers = item.get("offers")
+            for offer in offers if isinstance(offers, list) else [offers]:
+                if not isinstance(offer, dict):
+                    continue
+                add_option("Sizes", offer.get("size"))
+                availability = offer.get("availability")
+                if isinstance(availability, str):
+                    add_option("Availability", availability.rsplit("/", 1)[-1])
+                if item is ld_prod and "Original price" not in attributes:
+                    add_pricing(offer)
+        reviews = ld_prod.get("review")
+        for review in reviews if isinstance(reviews, list) else [reviews]:
+            if isinstance(review, dict) and isinstance(review.get("reviewBody"), str):
+                attributes["Review"] = sanitize_text(review["reviewBody"], max_len=350)
+                break
+
         ld_img = ld_prod.get("image")
         if isinstance(ld_img, str):
             _add_gallery(ld_img)
@@ -1487,10 +1565,16 @@ def extract_product_from_html(
                 if not isinstance(v_item, dict):
                     continue
                 v_img = v_item.get("image")
-                if isinstance(v_img, str):
-                    _add_gallery(v_img)
-                elif isinstance(v_img, dict):
-                    _add_gallery(str(v_img.get("url") or v_img.get("contentUrl") or ""))
+                for photo in v_img if isinstance(v_img, list) else [v_img]:
+                    if isinstance(photo, dict):
+                        photo = photo.get("url") or photo.get("contentUrl")
+                    if not isinstance(photo, str):
+                        continue
+                    _add_gallery(photo)
+                    safe_photo = _safe_https_image_url(photo, current_url)
+                    colour = v_item.get("color")
+                    if isinstance(colour, str) and safe_photo and safe_photo in gallery_urls:
+                        colour_images.setdefault(sanitize_text(colour, max_len=80), safe_photo)
 
         for p_img in page_parser.priority_imgs:
             _add_gallery(p_img)
@@ -1501,7 +1585,7 @@ def extract_product_from_html(
         for n_img in next_data.get("images") or []:
             _add_gallery(n_img)
         _add_gallery(page_parser.itemprops.get("image"))
-        for cand in page_parser.img_candidates[:12]:
+        for cand in page_parser.img_candidates[:40]:
             _add_gallery(cand)
         image_url = gallery_urls[0] if gallery_urls else None
 
@@ -1532,7 +1616,10 @@ def extract_product_from_html(
         if (download_image and settings is not None)
         else None
     )
+    attributes.update({name: ", ".join(values) for name, values in options.items()})
     details_payload: dict[str, Any] = {
+        "attributes": attributes,
+        "colour_images": colour_images,
         "source_url": current_url,
         "retailer_name": host_label,
         "price_text": price_text,
@@ -1830,7 +1917,7 @@ def import_product_from_page_snapshot(
         raw_gallery.extend(str(u) for u in base.details["gallery_urls"])
     for raw_u in raw_gallery:
         safe = _safe_https_image_url(raw_u, clean_url)
-        if safe and safe not in gallery_urls and len(gallery_urls) < 6:
+        if safe and safe not in gallery_urls and len(gallery_urls) < 40:
             gallery_urls.append(safe)
     image_url = gallery_urls[0] if gallery_urls else (base.image_url if base else None)
 
@@ -2100,10 +2187,14 @@ def fetch_permitted_retailer_product(
                     )
                     merged_gal: list[str] = list(extracted.details.get("gallery_urls") or [])
                     for g in s_res.details.get("gallery_urls") or []:
-                        if g not in merged_gal and len(merged_gal) < 6:
+                        if g not in merged_gal and len(merged_gal) < 40:
                             merged_gal.append(g)
                     merged_details = dict(extracted.details)
                     merged_details["gallery_urls"] = merged_gal
+                    merged_details["attributes"] = {
+                        **s_res.details.get("attributes", {}),
+                        **extracted.details.get("attributes", {}),
+                    }
                     for d_key in ("price_text", "material", "description"):
                         if not merged_details.get(d_key) and s_res.details.get(d_key):
                             merged_details[d_key] = s_res.details[d_key]
@@ -2144,4 +2235,20 @@ def fetch_permitted_retailer_product(
                     )
         except Exception:
             pass
+    if (
+        not extracted.details.get("price_text")
+        and not extracted.chart
+        and not extracted.stock_by_size
+        and not extracted.details.get("fetch_note")
+        and (not extracted.image_url or urlparse(current).path in ("", "/"))
+    ):
+        extracted.details["fetch_note"] = (
+            "The store did not return a complete product page. "
+            "Check the link or use Import from open tab."
+        )
+        if urlparse(current).path in ("", "/") and parsed.path not in ("", "/"):
+            extracted.details["gallery_urls"] = []
+            extracted = replace(
+                extracted, title=fallback_title, image_url=None, image_bytes_b64=None
+            )
     return extracted

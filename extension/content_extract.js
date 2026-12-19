@@ -43,7 +43,7 @@ window.__fitcheckExtractCurrentPage = function () {
       u.startsWith("https://") &&
       !/sprite|pixel|1x1|grey-pixel/i.test(u) &&
       !gallery.includes(u) &&
-      gallery.length < 4
+      gallery.length < 40
     ) {
       gallery.push(u);
     }

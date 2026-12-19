@@ -14,10 +14,9 @@ from app.core.config import Settings, get_settings, resolve_frontend_dist_dir
 from app.core.errors import AppError, register_exception_handlers
 from app.core.security import SecurityHeadersMiddleware
 from app.models.base import (
-    Base,
     build_engine,
     build_session_factory,
-    ensure_schema_compatibility,
+    initialize_schema,
 )
 from app.models.v1_models import (  # noqa: F401 - ensure tables are registered
     PasswordResetTokenRow,
@@ -129,8 +128,7 @@ def _mount_frontend_spa(app: FastAPI, dist_dir: Path) -> None:
 def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = settings or get_settings()
     engine = build_engine(cfg.database_url)
-    Base.metadata.create_all(bind=engine)
-    ensure_schema_compatibility(engine)
+    initialize_schema(engine)
     session_factory = build_session_factory(engine)
     with session_factory() as db:
         seed_sample_products(db)

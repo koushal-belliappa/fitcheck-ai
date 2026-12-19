@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, Engine, create_engine, inspect, text
+from sqlalchemy import DateTime, Engine, create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 
@@ -19,11 +19,17 @@ class TimestampMixin:
 def build_engine(database_url: str) -> Engine:
     """Create a SQLAlchemy engine tuned for local SQLite or cloud PostgreSQL."""
     if database_url.startswith("sqlite"):
-        return create_engine(
+        engine = create_engine(
             database_url,
             connect_args={"check_same_thread": False, "timeout": 30},
             future=True,
         )
+
+        @event.listens_for(engine, "connect")
+        def enable_foreign_keys(connection, _record) -> None:
+            connection.execute("PRAGMA foreign_keys=ON")
+
+        return engine
     connect_args: dict[str, str] = {}
     lower_url = database_url.lower()
     if (
@@ -42,47 +48,24 @@ def build_engine(database_url: str) -> Engine:
     )
 
 
-def ensure_schema_compatibility(engine: Engine) -> None:
-    """Apply idempotent additive columns if running against an older local DB."""
+def initialize_schema(engine: Engine) -> None:
+    """Use Alembic for managed databases and metadata for disposable databases."""
     inspector = inspect(engine)
-    table_names = set(inspector.get_table_names())
-    if "tryon_jobs" in table_names:
-        tryon_cols = {col["name"] for col in inspector.get_columns("tryon_jobs")}
-        statements: list[str] = []
-        if "garment_image_url" not in tryon_cols:
-            statements.append("ALTER TABLE tryon_jobs ADD COLUMN garment_image_url VARCHAR(1024)")
-        if "original_data_b64" not in tryon_cols:
-            statements.append("ALTER TABLE tryon_jobs ADD COLUMN original_data_b64 TEXT")
-        if "result_data_b64" not in tryon_cols:
-            statements.append("ALTER TABLE tryon_jobs ADD COLUMN result_data_b64 TEXT")
-        if statements:
-            with engine.begin() as conn:
-                for stmt in statements:
-                    conn.execute(text(stmt))
+    if inspector.has_table("alembic_version"):
+        with engine.connect() as connection:
+            version = connection.scalar(text("SELECT version_num FROM alembic_version"))
+        if version != "0006_expiration_indexes":
+            raise RuntimeError("Database needs migration. Run alembic upgrade head first.")
+        return
 
-    if "products" in table_names:
-        product_cols = {col["name"] for col in inspector.get_columns("products")}
-        if "garment_data_b64" not in product_cols:
-            with engine.begin() as conn:
-                conn.execute(text("ALTER TABLE products ADD COLUMN garment_data_b64 TEXT"))
-
-    if "users" in table_names:
-        user_cols = {col["name"] for col in inspector.get_columns("users")}
-        with engine.begin() as conn:
-            if "username" not in user_cols:
-                conn.execute(text("ALTER TABLE users ADD COLUMN username VARCHAR(40)"))
-            if "date_of_birth" not in user_cols:
-                conn.execute(text("ALTER TABLE users ADD COLUMN date_of_birth VARCHAR(10)"))
-            if "auth_provider" not in user_cols:
-                conn.execute(
-                    text(
-                        "ALTER TABLE users ADD COLUMN auth_provider VARCHAR(24) "
-                        "NOT NULL DEFAULT 'password'"
-                    )
-                )
-            conn.execute(
-                text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username ON users (username)")
+    # Standalone test, local or ephemeral installations may have no migration history.
+    for name in set(inspector.get_table_names()) & set(Base.metadata.tables):
+        existing = {column["name"] for column in inspector.get_columns(name)}
+        if set(Base.metadata.tables[name].columns.keys()) - existing:
+            raise RuntimeError(
+                f"Legacy schema in {name}. Back up and baseline it with Alembic before upgrading."
             )
+    Base.metadata.create_all(bind=engine)
 
 
 def build_session_factory(engine: Engine) -> sessionmaker:

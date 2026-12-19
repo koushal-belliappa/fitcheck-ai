@@ -81,6 +81,8 @@ const backendProc = spawn(
       APP_ENV: "development",
       SERVE_FRONTEND: "true",
       DATABASE_URL: dbUrl,
+      GOOGLE_CLIENT_ID: "",
+      GOOGLE_CLIENT_SECRET: "",
     },
   }
 );

@@ -23,7 +23,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 import app.models.v1_models  # noqa: F401,E402 - register all ORM tables
 from app.core.config import Settings  # noqa: E402
-from app.models.base import Base, build_engine, build_session_factory  # noqa: E402
+from app.models.base import Base, build_engine, build_session_factory, initialize_schema  # noqa: E402
 from sqlalchemy import delete, func, inspect, select, text  # noqa: E402
 
 
@@ -57,7 +57,7 @@ def reset_database(*, with_samples: bool = False) -> dict[str, tuple[int, int]]:
     os.environ["DATABASE_URL"] = db_url
     settings = Settings.from_env()
     engine = build_engine(settings.database_url)
-    Base.metadata.create_all(bind=engine)
+    initialize_schema(engine)
 
     session_factory = build_session_factory(engine)
     inspector = inspect(engine)

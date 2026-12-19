@@ -446,6 +446,8 @@ def test_shopify_json_enrichment_fills_missing_gallery_price_and_chart(
                 {"src": "https://cdn.trailthread.example/tee-front.png"},
                 {"src": "https://cdn.trailthread.example/tee-back.png"},
             ],
+            "currency": "USD",
+            "options": [{"name": "Size", "values": ["S", "M"]}],
             "variants": [
                 {"option1": "S", "price": "54.00", "available": True},
                 {"option1": "M", "price": "54.00", "available": False},
@@ -491,3 +493,30 @@ def test_shopify_json_enrichment_fills_missing_gallery_price_and_chart(
     assert res.chart_status == "ready"
     assert len(res.details["gallery_urls"]) == 2
     assert res.image_bytes_b64 is not None
+
+
+def test_nested_product_gallery_and_variants() -> None:
+    import json
+
+    from app.providers.retailer import extract_product_from_html
+
+    product = {
+        "@type": "ProductGroup",
+        "name": "Boxy cotton shirt",
+        "image": [f"/images/{i}.jpg" for i in range(9)],
+        "hasVariant": [{"color": "Blue", "image": ["/blue.jpg", "/images/0.jpg"], "size": "M"}],
+        "offers": {"price": "80", "listPrice": "100", "availability": "https://schema.org/InStock"},
+    }
+    payload = json.dumps({"mainEntity": product})
+    result = extract_product_from_html(
+        f'<script type="application/ld+json">{payload}</script>',
+        current_url="https://store.example/boxy",
+        canonical_key="shirt",
+        host_label="Store",
+        fallback_title="Fallback",
+        download_image=False,
+    )
+    assert len(result.details["gallery_urls"]) == 10
+    assert result.details["attributes"]["Discount"] == "20%"
+    assert result.details["attributes"]["Original price"] == "100"
+    assert result.details["colour_images"] == {"Blue": "https://store.example/blue.jpg"}

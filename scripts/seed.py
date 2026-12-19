@@ -15,7 +15,7 @@ import json  # noqa: E402
 
 from app.api.v1 import seed_sample_products  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
-from app.models.base import Base, build_engine, build_session_factory  # noqa: E402
+from app.models.base import build_engine, build_session_factory, initialize_schema  # noqa: E402
 from app.models.v1_models import ProductRow  # noqa: E402
 from app.providers.retailer import synthetic_loomcraft_import  # noqa: E402
 
@@ -23,7 +23,7 @@ from app.providers.retailer import synthetic_loomcraft_import  # noqa: E402
 def main() -> int:
     settings = get_settings()
     engine = build_engine(settings.database_url)
-    Base.metadata.create_all(bind=engine)
+    initialize_schema(engine)
     session_factory = build_session_factory(engine)
 
     with session_factory() as db:

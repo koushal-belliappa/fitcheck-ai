@@ -238,32 +238,28 @@ test.describe("Liquid Morphing 3D Authentication Interface", () => {
     }
   });
 
-  test("supports Google demo onboarding with username/DOB, Settings profile + password change, forgot-password OTP reset, and Privacy Policy", async ({
+  test("checks Google setup and registration, Settings profile + password change, forgot-password OTP reset, and Privacy Policy", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 860 });
     await gotoAuthPage(page, "/signin");
 
-    // Continue with Google -> explicit demo sandbox -> complete Username & DOB
     await page.getByRole("button", { name: "Continue with Google" }).click();
-    await expect(page.getByText("Google OAuth Sandbox")).toBeVisible();
-    await page.getByLabel("Google email address").fill(`g-${Date.now()}@example.com`);
-    await page.getByRole("button", { name: "Continue as demo Google user" }).click();
-
-    await expect(page.getByRole("heading", { name: "Finish your profile" })).toBeVisible();
-    await page.locator("#auth-complete-username").fill(`guser_${String(Date.now()).slice(-6)}`);
-    await page.locator("#auth-complete-dob").fill("1995-03-19");
-    await page.getByRole("button", { name: "Save and continue" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Connect your Google OAuth app" })
+    ).toBeVisible();
+    await expect(page.getByText("Continue as demo Google user")).toHaveCount(0);
+    await page.goto("/signin");
+    await page.getByRole("button", { name: "Create account" }).click();
+    const suffix = String(Date.now()).slice(-7);
+    await page.locator("#auth-phone-register").fill("+1 555 " + suffix);
+    await page.locator("#auth-username-register").fill("test_" + suffix);
+    await page.locator("#auth-dob-register").fill("1995-03-19");
+    await page.locator("#auth-fullname-register").fill("Settings Shopper");
+    await page.locator("#auth-password-register").fill("GoogleSet99!");
+    await page.getByRole("button", { name: "Create account" }).click();
     await expect(page).toHaveURL(/\/app$/);
-
-    // Open Settings -> Set initial local password & verify username/DOB editable -> Change password
     await page.goto("/settings");
-    await expect(page.getByRole("heading", { name: "Set a password" })).toBeVisible();
-    await page.getByLabel("New password", { exact: true }).fill("GoogleSet99!");
-    await page.getByLabel("Confirm new password", { exact: true }).fill("GoogleSet99!");
-    await page.getByRole("button", { name: "Set password" }).click();
-    await expect(page.getByText(/Local password set/)).toBeVisible();
-
     await page.getByLabel("Current password", { exact: true }).fill("GoogleSet99!");
     await page.getByLabel("New password", { exact: true }).fill("ChangedSettings9!");
     await page.getByLabel("Confirm new password", { exact: true }).fill("ChangedSettings9!");

@@ -148,7 +148,7 @@ export default function SignInPage() {
 
   // Google Sign-In state
   const [googleMode, setGoogleMode] = useState<"oauth" | "demo" | "unconfigured" | "disabled">(
-    () => (clientEnv.enableGoogleSignIn ? "demo" : "disabled")
+    () => (clientEnv.enableGoogleSignIn ? "unconfigured" : "disabled")
   );
   const [googleDemoOpen, setGoogleDemoOpen] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
@@ -223,7 +223,7 @@ export default function SignInPage() {
         if (sess.google_signin_mode) {
           setGoogleMode(sess.google_signin_mode);
         } else {
-          setGoogleMode(clientEnv.enableGoogleSignIn ? "demo" : "disabled");
+          setGoogleMode(clientEnv.enableGoogleSignIn ? "unconfigured" : "disabled");
         }
         const gOk = searchParams.get("google") === "ok";
         const gErr = searchParams.get("google_error");

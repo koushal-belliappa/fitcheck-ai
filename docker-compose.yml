@@ -1,21 +1,41 @@
-services:
-  app:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    ports:
-      - "8000:8000"
-    env_file:
-      - .env.example
-    environment:
-      DATABASE_URL: sqlite:///./fitcheck_dev.db
-      REDIS_URL: redis://redis:6379/0
-      SERVE_FRONTEND: "true"
-      FRONTEND_DIST_DIR: /app/frontend/dist
-    depends_on:
-      - redis
+x-runtime: &runtime
+  image: ${COMPOSE_PROJECT_NAME:-sizesage}-app
+  build: .
+  environment:
+    APP_ENV: ${APP_ENV:-development}
+    SESSION_SECRET: ${SESSION_SECRET:-dev-only-change-before-production}
+    DATABASE_URL: ${DATABASE_URL:-sqlite:////data/fitcheck.db}
+    TEMP_STORAGE_DIR: /data/media
+    PAGE_FETCHER_PROVIDER: http
+    ALLOWED_RETAILER_HOSTS: "${ALLOWED_RETAILER_HOSTS:-*}"
+    TRYON_PROVIDER: ${TRYON_PROVIDER:-local_composite}
+    FASHN_API_KEY: ${FASHN_API_KEY:-}
+    GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+    GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+    GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-}
+    SERVE_FRONTEND: "true"
+    FRONTEND_DIST_DIR: /app/frontend/dist
+  volumes:
+    - fitcheck-data:/data
 
-  redis:
-    image: redis:7-alpine
+services:
+  migrate:
+    <<: *runtime
+    command: ["alembic", "upgrade", "head"]
+  app:
+    <<: *runtime
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     ports:
-      - "6379:6379"
+      - "${FITCHECK_PORT:-8000}:8000"
+  worker:
+    <<: *runtime
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command: ["python", "-m", "app.workers.tryon_worker"]
+    restart: unless-stopped
+
+volumes:
+  fitcheck-data:

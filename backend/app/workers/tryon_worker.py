@@ -10,12 +10,12 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.telemetry import increment_counter, log_safe_event
-from app.models.base import Base, build_engine, build_session_factory
+from app.models.base import build_engine, build_session_factory, initialize_schema
 from app.models.v1_models import ProductRow, RecommendationRow, SessionRow, TryOnJobRow
 from app.providers.tryon import FashnTryOnAdapter, LocalCompositeTryOnAdapter
 
@@ -28,50 +28,52 @@ DEFAULT_GARMENT_FALLBACK_SVG = (
 )
 
 
-def _as_utc(dt: datetime | None) -> datetime | None:
-    if dt is None:
-        return None
-    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
-
-
 def cleanup_expired_records(db: Session) -> int:
-    """Delete expired try-on media files/DB blobs and prune expired guest sessions."""
+    """Reclaim one bounded batch per poll without loading active image blobs."""
     now = datetime.now(UTC)
     cleaned = 0
-
-    jobs = db.scalars(select(TryOnJobRow)).all()
-    for job in jobs:
-        exp = _as_utc(job.expires_at)
-        expired_due = exp is not None and exp <= now
-        has_artifacts = bool(
-            job.photo_path or job.result_path or job.original_data_b64 or job.result_data_b64
+    jobs = db.scalars(
+        select(TryOnJobRow)
+        .where(
+            TryOnJobRow.expires_at <= now,
+            or_(
+                TryOnJobRow.state.not_in(("expired", "cancelled")),
+                TryOnJobRow.photo_path.is_not(None),
+                TryOnJobRow.result_path.is_not(None),
+                TryOnJobRow.original_data_b64.is_not(None),
+                TryOnJobRow.result_data_b64.is_not(None),
+            ),
         )
-        if expired_due and (job.state != "expired" or has_artifacts):
-            if job.photo_path:
-                Path(job.photo_path).unlink(missing_ok=True)
-                job.photo_path = None
-            if job.result_path:
-                Path(job.result_path).unlink(missing_ok=True)
-                job.result_path = None
-            job.original_data_b64 = None
-            job.result_data_b64 = None
-            job.garment_image_url = None
-            job.result_url = None
-            job.original_url = None
-            if job.state != "cancelled":
-                job.state = "expired"
-                job.stage = "Auto-deleted after retention window"
-                increment_counter(db, "tryon_expired")
-            cleaned += 1
+        .order_by(TryOnJobRow.expires_at)
+        .limit(50)
+    )
+    for job in jobs:
+        if job.photo_path:
+            Path(job.photo_path).unlink(missing_ok=True)
+            job.photo_path = None
+        if job.result_path:
+            Path(job.result_path).unlink(missing_ok=True)
+            job.result_path = None
+        job.original_data_b64 = None
+        job.result_data_b64 = None
+        job.garment_image_url = None
+        job.result_url = None
+        job.original_url = None
+        if job.state != "cancelled":
+            job.state = "expired"
+            job.stage = "Auto-deleted after retention window"
+            increment_counter(db, "tryon_expired")
+        cleaned += 1
 
-    # Prune expired guest sessions (non-guest authenticated sessions expire naturally too)
-    sessions = db.scalars(select(SessionRow).where(SessionRow.is_guest.is_(True))).all()
+    sessions = db.scalars(
+        select(SessionRow)
+        .where(SessionRow.is_guest.is_(True), SessionRow.expires_at <= now)
+        .order_by(SessionRow.expires_at)
+        .limit(250)
+    )
     for sess in sessions:
-        sexp = _as_utc(sess.expires_at)
-        if sexp is not None and sexp <= now:
-            db.delete(sess)
-            cleaned += 1
-
+        db.delete(sess)
+        cleaned += 1
     if cleaned:
         db.commit()
     return cleaned
@@ -368,7 +370,10 @@ def run_worker_once(
     """Process expired cleanup + queued/in-flight jobs once and return work count."""
     processed = cleanup_expired_records(db)
     pending = db.scalars(
-        select(TryOnJobRow).where(TryOnJobRow.state.in_(["queued", "processing"]))
+        select(TryOnJobRow).where(
+            TryOnJobRow.state.in_(["queued", "processing"]),
+            or_(TryOnJobRow.expires_at.is_(None), TryOnJobRow.expires_at > datetime.now(UTC)),
+        )
     ).all()
     adapter = live_adapter or FashnTryOnAdapter(settings)
 
@@ -386,7 +391,7 @@ def run_worker_once(
 def run_worker_loop(poll_interval_seconds: float = 0.8) -> None:
     settings = get_settings()
     engine = build_engine(settings.database_url)
-    Base.metadata.create_all(bind=engine)
+    initialize_schema(engine)
     session_factory = build_session_factory(engine)
     log_safe_event("worker_started", outcome="ready")
     while True:

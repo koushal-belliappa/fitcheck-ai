@@ -20,7 +20,13 @@ def _make_dist(tmp_path: Path) -> Path:
 
 def test_combined_server_serves_spa_assets_and_api(tmp_path: Path) -> None:
     dist = _make_dist(tmp_path)
-    app = create_app(Settings(serve_frontend=True, frontend_dist_dir=str(dist)))
+    app = create_app(
+        Settings(
+            serve_frontend=True,
+            frontend_dist_dir=str(dist),
+            database_url=f"sqlite:///{tmp_path.as_posix()}/spa.db",
+        )
+    )
     client = TestClient(app)
 
     root_res = client.get("/")
@@ -45,7 +51,13 @@ def test_combined_server_serves_spa_assets_and_api(tmp_path: Path) -> None:
 
 def test_unknown_api_routes_return_json_404_not_spa(tmp_path: Path) -> None:
     dist = _make_dist(tmp_path)
-    app = create_app(Settings(serve_frontend=True, frontend_dist_dir=str(dist)))
+    app = create_app(
+        Settings(
+            serve_frontend=True,
+            frontend_dist_dir=str(dist),
+            database_url=f"sqlite:///{tmp_path.as_posix()}/spa.db",
+        )
+    )
     client = TestClient(app)
 
     res = client.get("/api/does-not-exist")
@@ -62,7 +74,13 @@ def test_static_handler_blocks_path_traversal(tmp_path: Path) -> None:
     secret = tmp_path / "secret.txt"
     secret.write_text("do-not-expose")
 
-    app = create_app(Settings(serve_frontend=True, frontend_dist_dir=str(dist)))
+    app = create_app(
+        Settings(
+            serve_frontend=True,
+            frontend_dist_dir=str(dist),
+            database_url=f"sqlite:///{tmp_path.as_posix()}/spa.db",
+        )
+    )
     client = TestClient(app)
 
     res = client.get("/../secret.txt")
@@ -73,7 +91,13 @@ def test_static_handler_blocks_path_traversal(tmp_path: Path) -> None:
 
 def test_login_spa_route_docs_openapi_and_missing_assets_404(tmp_path: Path) -> None:
     dist = _make_dist(tmp_path)
-    app = create_app(Settings(serve_frontend=True, frontend_dist_dir=str(dist)))
+    app = create_app(
+        Settings(
+            serve_frontend=True,
+            frontend_dist_dir=str(dist),
+            database_url=f"sqlite:///{tmp_path.as_posix()}/spa.db",
+        )
+    )
     client = TestClient(app)
 
     # Direct navigation and refresh on React routes like /login serve SPA index.html
@@ -131,3 +155,11 @@ def test_vercel_settings_defaults_and_postgres_scheme(monkeypatch) -> None:
     fallback_cfg = Settings.from_env()
     assert fallback_cfg.database_url.startswith("sqlite:///")
     assert fallback_cfg.database_url.endswith("/fitcheck.db")
+
+
+def test_gallery_and_google_photos_allowed_only_as_images() -> None:
+    from app.core.security import SPA_CSP
+
+    assert "img-src 'self' data: blob: https:;" in SPA_CSP
+    assert "script-src 'self';" in SPA_CSP
+    assert "connect-src 'self';" in SPA_CSP

@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 
 class UserSummary(BaseModel):
+    picture_url: str | None = None
     id: str
     email: str | None = None
     phone: str | None = None
@@ -21,7 +22,7 @@ class SessionResponse(BaseModel):
     user: UserSummary
     csrf_token: str
     ephemeral_storage: bool = False
-    google_signin_mode: Literal["oauth", "demo", "unconfigured", "disabled"] = "disabled"
+    google_signin_mode: Literal["oauth", "unconfigured", "disabled"] = "disabled"
     google_client_configured: bool = False
     profile_incomplete: bool = False
 
@@ -95,13 +96,6 @@ class UpdateAccountRequest(BaseModel):
     phone: str | None = Field(default=None, max_length=32)
 
 
-class GoogleDemoAuthRequest(BaseModel):
-    email: str = Field(min_length=3, max_length=254)
-    full_name: str | None = Field(default=None, max_length=100)
-    username: str | None = Field(default=None, min_length=3, max_length=32)
-    date_of_birth: str | None = Field(default=None, min_length=10, max_length=10)
-
-
 class ChartRowSchema(BaseModel):
     size_label: str = Field(min_length=1, max_length=24)
     chest_min: float | None = Field(default=None, ge=15, le=220)
@@ -131,6 +125,8 @@ class ChartPreviewSchema(BaseModel):
 
 
 class ProductDetailsSchema(BaseModel):
+    colour_images: dict[str, str] = Field(default_factory=dict)
+    attributes: dict[str, str] = Field(default_factory=dict)
     source_url: str | None = None
     retailer_name: str | None = None
     price_text: str | None = None
@@ -189,7 +185,7 @@ class ExtractedPageSnapshotSchema(BaseModel):
     material: str | None = Field(default=None, max_length=120)
     rating_text: str | None = Field(default=None, max_length=64)
     image_url: str | None = Field(default=None, max_length=1000)
-    gallery_urls: list[str] = Field(default_factory=list, max_length=6)
+    gallery_urls: list[str] = Field(default_factory=list, max_length=40)
     available_sizes: list[str] = Field(default_factory=list, max_length=32)
     chart_html: str | None = Field(default=None, max_length=250_000)
     chart_rows: list[ChartRowSchema] | None = Field(default=None, max_length=24)

@@ -669,7 +669,7 @@ export function ProductIntakePanel({
               ...(product.details?.gallery_urls ?? []).filter((g) => g !== product.image_url),
             ]
               .filter((urlItem) => !failedImgUrls[urlItem])
-              .slice(0, 6);
+              .slice(0, 40);
             const activeSrc =
               selectedGalleryUrl && !failedImgUrls[selectedGalleryUrl]
                 ? selectedGalleryUrl
@@ -708,7 +708,7 @@ export function ProductIntakePanel({
                   )}
 
                   {gallery.length > 1 && (
-                    <div className="flex flex-col gap-1.5 sm:flex-row">
+                    <div className="flex max-h-36 min-w-0 flex-wrap gap-1.5 overflow-auto p-1 sm:max-h-32 sm:w-32">
                       {gallery.map((thumb, idx) => (
                         <button
                           key={thumb}
@@ -724,6 +724,7 @@ export function ProductIntakePanel({
                           }`}
                         >
                           <img
+                            loading="lazy"
                             src={thumb}
                             alt=""
                             referrerPolicy="no-referrer"
@@ -777,6 +778,30 @@ export function ProductIntakePanel({
                     {product.title}
                   </h3>
 
+                  {Object.entries(product.details?.colour_images ?? {}).map(([name, src]) =>
+                    gallery.includes(src) ? (
+                      <button
+                        key={name}
+                        type="button"
+                        aria-label={`Preview ${name}`}
+                        aria-pressed={activeSrc === src}
+                        className="mt-2 mr-2 rounded-full border border-[var(--line)] px-3 py-1 text-sm aria-pressed:bg-[var(--mist)]"
+                        onClick={() => setSelectedGalleryUrl(src)}
+                      >
+                        {name}
+                      </button>
+                    ) : null
+                  )}
+                  {product.details?.attributes && (
+                    <dl className="mt-2 flex flex-col gap-1 text-[13px]">
+                      {Object.entries(product.details.attributes).map(([label, value]) => (
+                        <div key={label} className="flex flex-wrap gap-x-2">
+                          <dt className="font-semibold">{label}</dt>
+                          <dd className="break-words">{value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  )}
                   {product.details?.description && (
                     <p
                       data-testid="imported-product-description"

@@ -190,16 +190,31 @@ def test_manual_intake_chart_scan_validation_and_confirm(tmp_path: Path) -> None
     assert tiny_img.status_code == 422
     assert tiny_img.json()["error"]["code"] == "IMAGE_TOO_SMALL"
 
-    # Valid chart screenshot produces editable draft
-    scan = client.post(
-        f"/api/v1/products/{prod_id}/chart/scan",
-        headers={"X-CSRF-Token": csrf},
-        files={"image": ("chart.png", _png_bytes(320, 240), "image/png")},
-    )
+    from subprocess import CompletedProcess
+    from unittest.mock import patch
+
+    with patch("subprocess.run", return_value=CompletedProcess([], 0, b"")):
+        blank = client.post(
+            f"/api/v1/products/{prod_id}/chart/scan",
+            headers={"X-CSRF-Token": csrf},
+            files={"image": ("ambiguous.png", _png_bytes(320, 240), "image/png")},
+        )
+    assert blank.status_code == 422
+    assert blank.json()["error"]["code"] == "CHART_UNREADABLE"
+
+    output = b"Size Chest (cm) flat\nS 48\nM 52\nL 56"
+    with patch("subprocess.run", return_value=CompletedProcess([], 0, output)):
+        # Valid chart screenshot produces editable draft
+        scan = client.post(
+            f"/api/v1/products/{prod_id}/chart/scan",
+            headers={"X-CSRF-Token": csrf},
+            files={"image": ("chart.png", _png_bytes(320, 240), "image/png")},
+        )
     assert scan.status_code == 200
     draft = scan.json()
     assert draft["measurement_basis"] == "laid_flat"
     assert len(draft["rows"]) == 3
+    assert draft["rows"][1]["chest_min"] == 52
 
     # Confirm garment laid-flat chart
     confirm = client.put(
@@ -716,6 +731,18 @@ def test_account_migration_profiles_wishlist_share_export_and_isolation(tmp_path
     deleted = alice_client.delete("/api/v1/account", headers={"X-CSRF-Token": fresh_csrf})
     assert deleted.status_code == 200
     assert deleted.json()["deleted"] is True
+    from app.models.base import Base
+    from sqlalchemy import func, select
+
+    owner = relogin.json()["user"]["id"]
+    with app.state.db_session_factory() as db:
+        assert db.connection().exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
+        for table in Base.metadata.tables.values():
+            for key in ("user_id", "owner_user_id", "id" if table.name == "users" else ""):
+                if key in table.c:
+                    count = select(func.count()).select_from(table).where(table.c[key] == owner)
+                    assert db.scalar(count) == 0, table.name
+        assert db.connection().exec_driver_sql("PRAGMA foreign_key_check").all() == []
 
 
 def test_login_rate_limit(tmp_path: Path) -> None:
@@ -1283,10 +1310,10 @@ def test_username_dob_registration_and_account_settings(tmp_path: Path) -> None:
     assert exp_user["auth_provider"] == "password"
 
 
-def test_google_demo_auth_profile_completion_and_set_password(tmp_path: Path) -> None:
+def test_google_auth_profile_completion_and_set_password(tmp_path: Path) -> None:
     client, _ = _make_client(tmp_path, feature_google_signin=True)
     init = _init_session(client)
-    assert init["google_signin_mode"] == "demo"
+    assert init["google_signin_mode"] == "unconfigured"
     assert init["google_client_configured"] is False
     csrf = str(init["csrf_token"])
 
@@ -1300,9 +1327,40 @@ def test_google_demo_auth_profile_completion_and_set_password(tmp_path: Path) ->
         headers={"X-CSRF-Token": csrf},
         json={"email": "google.shopper@example.com", "full_name": "Sam Lee"},
     )
-    assert gsign.status_code == 200
-    gdata = gsign.json()
+    assert gsign.status_code in (404, 405)
+    from unittest.mock import patch
+    from urllib.parse import parse_qs, urlparse
+
+    client, _ = _make_client(
+        tmp_path,
+        feature_google_signin=True,
+        google_client_id="client",
+        google_client_secret="secret",
+    )
+    _init_session(client)
+    for verified in (False, True):
+        start = client.get("/api/v1/auth/google/start", follow_redirects=False)
+        query = parse_qs(urlparse(start.headers["location"]).query)
+        assert query["prompt"] == ["select_account"]
+        with patch("app.api.accounts.httpx.Client") as oauth:
+            provider = oauth.return_value.__enter__.return_value
+            provider.post.return_value.json.return_value = {"access_token": "test-token"}
+            provider.get.return_value.json.return_value = {
+                "email": "google.shopper@example.com",
+                "name": "Sam Lee",
+                "picture": "https://lh3.googleusercontent.com/avatar",
+                "email_verified": verified,
+            }
+            result = client.get(
+                "/api/v1/auth/google/callback",
+                params={"code": "test-code", "state": query["state"][0]},
+                follow_redirects=False,
+            )
+        assert result.status_code == 302
+        gdata = _init_session(client)
+        assert gdata["authenticated"] is verified
     assert gdata["authenticated"] is True
+    assert gdata["user"]["picture_url"] == "https://lh3.googleusercontent.com/avatar"
     assert gdata["user"]["auth_provider"] == "google"
     assert gdata["user"]["has_password"] is False
     assert gdata["profile_incomplete"] is True
@@ -1584,7 +1642,7 @@ def test_ephemeral_legacy_cookie_version_rejected(tmp_path: Path, monkeypatch) -
     monkeypatch.setenv("VERCEL", "1")
     monkeypatch.setenv("VERCEL_ENV", "production")
 
-    from app.api.v1 import (
+    from app.api.shared import (
         EPHEMERAL_CTX_COOKIE,
         SESSION_COOKIE,
         _sign_ephemeral_claims,

@@ -29,6 +29,7 @@ export type FeedbackOutcome = "too_small" | "just_right" | "too_large";
 export type FeedbackArea = "chest" | "shoulders" | "length";
 
 export interface UserSummary {
+  picture_url?: string | null;
   id: string;
   email: string | null;
   phone?: string | null;
@@ -116,6 +117,8 @@ export interface ProductDetails {
   description?: string | null;
   material?: string | null;
   rating_text?: string | null;
+  colour_images?: Record<string, string>;
+  attributes?: Record<string, string>;
   gallery_urls?: string[];
   fetch_note?: string | null;
 }
@@ -2167,17 +2170,8 @@ class LiveV1ApiClient implements V1ApiClient {
     return `${clientEnv.apiBaseUrl}/api/v1/auth/google/start?return_to=${encodeURIComponent(returnTo)}`;
   }
 
-  async googleDemoSignIn(input: GoogleDemoInput): Promise<SessionResponse> {
-    const data = await this.request<SessionResponse>("/auth/google/demo", {
-      method: "POST",
-      needsCsrf: true,
-      body: JSON.stringify(input),
-    });
-    this.csrfToken = data.csrf_token;
-    this.lastSession = data;
-    this.inFlightSession = null;
-    emitSessionChange(data);
-    return data;
+  async googleDemoSignIn(): Promise<SessionResponse> {
+    throw new Error("Use Continue with Google to verify your account.");
   }
 
   getSampleProducts(): Promise<ProductSummary[]> {
